@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import os
 import sys
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -46,9 +48,115 @@ def _text_ratio(a: str, b: str) -> float:
         return (len(sa & sb) / len(sa | sb)) if (sa | sb) else 0.0
 
 
+# --- brain data integrity guard -------------------------------------------
+# flybrain.data.has_data() only checks that the files exist, so a truncated
+# weights.npz left behind by an interrupted download passes that check and
+# then crashes inside FlyBrain.__init__.  Before handing the files to
+# FlyBrain we verify them against the sha256 published in flybrain.data.FILES
+# (falling back to a zip CRC test when no checksum is available), delete any
+# bad file plus stale partial-download remnants (*.pXX / *.part), and let
+# flybrain.data.ensure_data() fetch a fresh copy.  Verdicts are cached in
+# <data-dir>/.verified.json keyed by "size:mtime_ns" so healthy startups
+# don't pay the re-hash cost.
+
+_BRAIN_DATA_FILES = ("brain.npz", "weights.npz")
+
+
+def _fly_data_dir() -> Path:
+    return Path(os.environ.get("FLY_DATA") or (Path.home() / "fly-data"))
+
+
+def _npz_ok(path: Path, expected_sha: str | None) -> bool:
+    if expected_sha:
+        h = hashlib.sha256()
+        try:
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 22), b""):
+                    h.update(chunk)
+        except OSError:
+            return False
+        return h.hexdigest() == expected_sha
+    try:  # no published checksum -> at least demand a readable zip container
+        with zipfile.ZipFile(path) as zf:
+            return zf.testzip() is None
+    except Exception:
+        return False
+
+
+def _ensure_brain_data() -> None:
+    data_dir = _fly_data_dir()
+    marker = data_dir / ".verified.json"
+    try:
+        marks = json.loads(marker.read_text("utf-8"))
+        marks = marks if isinstance(marks, dict) else {}
+    except Exception:
+        marks = {}
+    try:
+        from flybrain import data as _flydata
+        checksums = {n: s for n, s in dict(getattr(_flydata, "FILES", {})).items()
+                     if isinstance(s, str) and len(s) == 64}
+        ensure = _flydata.ensure_data
+    except Exception:
+        checksums, ensure = {}, None
+
+    verified: dict[str, str] = {}
+    bad: list[Path] = []
+    for name in _BRAIN_DATA_FILES:
+        f = data_dir / name
+        if not f.exists():
+            continue
+        stamp = f"{f.stat().st_size}:{f.stat().st_mtime_ns}"
+        if marks.get(name) == stamp:  # already verified in a previous run
+            verified[name] = stamp
+            continue
+        if _npz_ok(f, checksums.get(name)):
+            verified[name] = stamp
+        else:
+            bad.append(f)
+    for f in bad:
+        print(f"[brain-data] {f.name} failed integrity check -> removing for re-download",
+              file=sys.stderr, flush=True)
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    remnants = {p for pat in _BRAIN_DATA_FILES for p in data_dir.glob(pat + ".p*")
+                if p.is_file()}
+    remnants |= {p for p in data_dir.glob("*.part") if p.is_file()}
+    if remnants:
+        print(f"[brain-data] clearing {len(remnants)} partial-download remnant(s)",
+              file=sys.stderr, flush=True)
+        for p in remnants:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    if any(name not in verified for name in _BRAIN_DATA_FILES):
+        if ensure is None:
+            raise RuntimeError(
+                f"flybrain package unavailable: cannot fetch brain data into {data_dir}")
+        try:
+            ensure(str(data_dir))
+        except Exception as e:
+            raise RuntimeError(
+                f"brain data missing or broken in {data_dir}, and re-download failed: {e}. "
+                f"Delete {data_dir} and restart to retry.") from e
+        # flybrain's downloader sha256-checks what it fetches, so record the
+        # verdict without re-hashing 260 MB a second time
+        for name in _BRAIN_DATA_FILES:
+            f = data_dir / name
+            if f.exists() and name not in verified:
+                verified[name] = f"{f.stat().st_size}:{f.stat().st_mtime_ns}"
+    if verified:
+        tmp = marker.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(verified, separators=(",", ":")), "utf-8")
+        tmp.replace(marker)
+
+
 class BrainCore:
     def __init__(self, seed: int = 64, save_every_s: float = 12.0, hz: float = DEFAULT_HZ,
                  managed: bool = False):
+        _ensure_brain_data()
         from flybrain import FlyBrain
         self.hz = float(hz)
         self.period = 1.0 / self.hz
