@@ -1,28 +1,4 @@
 #!/usr/bin/env node
-// tests/verify_tts_playback_loop.js
-// 行为验证：证明「TDZ 致命 bug」已修好，且播放循环不会再被单次异常打死。
-//
-// 【背景】2026-11-22 那次「字幕卡顿根治」改动把 now() 的定义挪到了使用点之后：
-//     let _lastSmoothAt = now();      // 先用
-//     const now = (...) => ...;       // 后定义  ← const 有暂时性死区(TDZ)
-// 于是每次进入 playAudioWithTextSync 都抛：
-//     ReferenceError: Cannot access 'now' before initialization
-//
-// 抛出点在本段 audio.play() 之前 → 音频根本没开始播；
-// 异常一路逃到 startPlaybackThread 的 playNextAudio（没有 try/catch）→
-// `this._playTimer = setTimeout(playNextAudio, 16)` 永远执行不到
-// → 【整个播放线程死掉】，后面所有段都不出声。
-//
-// 表现就是用户报告的两个现象：
-//   ① "他说不出来话"
-//   ② "字幕直接一整句话就出来"（揭示循环从未启动，只在轮末被一次性刷出）
-//
-// 【本脚本验证三件事】
-//   A. TDZ 已消除：now() 的定义在使用点之前（源码级 + 行为级双查）
-//   B. 播放循环有兜底：单段抛异常时，循环仍会排下一拍
-//   C. 揭示循环能启动：revealUpTo / _subSyncRAF 在 TDZ 修复后可被走到
-//
-// 用法：node tests/verify_tts_playback_loop.js <tts-processor.js>
 
 const fs = require('fs');
 const path = require('path');
@@ -41,17 +17,12 @@ if (!target) {
 const src = fs.readFileSync(path.resolve(target), 'utf8');
 console.log(`=== ${target} ===`);
 
-// ---------------------------------------------------------------- A. TDZ
 console.log('\n[A] TDZ 已消除（now() 先定义后使用）');
 {
-    // 找出 playAudioWithTextSync 范围内 now() 的定义点与使用点。
-    // 【注意】必须先剥掉注释行 —— 注释里写的 `now()` 不是调用，
-    // 否则会把注释里的那处当成"首次使用"，判定结果完全失真。
     const fnStart = src.indexOf('async playAudioWithTextSync');
     const fnEnd = src.indexOf('\n    async ', fnStart + 10);
     const body = src.slice(fnStart, fnEnd > 0 ? fnEnd : src.length);
 
-    // 逐行剥掉 // 注释（不动字符串里的 //，这里只处理行首缩进后的注释）
     const codeOnly = body.split('\n')
         .map(l => (/^\s*\/\//.test(l) ? '' : l))
         .join('\n');
@@ -86,7 +57,6 @@ console.log('\n[A] TDZ 已消除（now() 先定义后使用）');
     ck('新顺序不再抛 TDZ', okThrew === null, okThrew ? okThrew.message : '');
 }
 
-// ------------------------------------------------- B. 播放循环防猝死
 console.log('\n[B] 播放循环不会再被单次异常打死');
 {
     const fnStart = src.indexOf('const playNextAudio = async () =>');
@@ -109,9 +79,8 @@ console.log('\n[B] 播放循环不会再被单次异常打死');
                 if (i === 0) throw new ReferenceError('boom');
                 ticks++;
             } catch (e) {
-                ticks++;   // catch 兜住了，循环继续
+                ticks++;
             } finally {
-                // finally 里排下一拍
             }
         }
     };
@@ -121,7 +90,6 @@ console.log('\n[B] 播放循环不会再被单次异常打死');
     });
 }
 
-// ------------------------------------------------- C. 揭示循环能启动
 console.log('\n[C] 字幕揭示循环在 TDZ 修复后可被走到');
 {
     const fnStart = src.indexOf('async playAudioWithTextSync');
@@ -134,9 +102,6 @@ console.log('\n[C] 字幕揭示循环在 TDZ 修复后可被走到');
     const defIdx = codeOnly.indexOf('const now = (typeof performance');
     const revealIdx = codeOnly.indexOf('const revealUpTo = (n) =>');
     const rafIdx = codeOnly.indexOf('this._subSyncRAF = requestAnimationFrame(_syncLoop)');
-    // audio.play() 有多处（注释里也有），要取【最后一次】真实调用 ——
-    // 那才是"开始播放并驱动字幕"的那一次。
-    // 用 g 标志一次取全部，避免 while+exec 不推进 lastIndex 造成死循环。
     const playMatches = [...codeOnly.matchAll(/audio\.play\(\)/g)];
     const playIdx = playMatches.length ? playMatches[playMatches.length - 1].index : -1;
 

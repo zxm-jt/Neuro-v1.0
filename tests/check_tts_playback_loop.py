@@ -1,37 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-check_tts_playback_loop.py —— 锁住"播放线程不会被打死"+"字幕揭示循环能启动"
-
-【回归背景】
-2026-11-22 那次「字幕卡顿根治」改动里，now() 的定义被挪到了使用点【之后】：
-
-    let _lastSmoothAt = now();      // 先用
-    const now = (...) => ...;       // 后定义   ← const 有暂时性死区(TDZ)
-
-于是每次进入 playAudioWithTextSync 都抛
-    ReferenceError: Cannot access 'now' before initialization
-
-后果是链式的、且每一环都很致命：
-  ① 抛出点在本段 audio.play() 之前 → 音频根本没开始播
-  ② 异常从 playAudioWithTextSync 一路逃到 startPlaybackThread 的
-     playNextAudio（那一层没有 try/catch）
-  ③ playNextAudio 被 reject → `this._playTimer = setTimeout(playNextAudio, 16)`
-     永远执行不到 → 【整个播放线程就此死掉】，后续所有段都不出声
-  ④ 字幕揭示循环（revealUpTo / _subSyncRAF）从未启动 → 字幕只在轮末被
-     一次性刷出 → 用户看到"直接一整句话就出来了"
-
-用户报告的两个现象其实是【同一条原因链】：
-  - "他说不出来话"        → ③ 播放线程死了
-  - "字幕整句直接出来"     → ④ 揭示循环没启动
-
-【断言】
-1. now() 的定义在使用之前（TDZ 根因）
-2. 播放循环有 catch 兜底 + finally 调度（结构性防线）
-3. 单段播放有独立 try/catch（只丢这一段，不拖死整轮）
-4. 揭示循环在 TDZ 修复后可被走到（revealUpTo / rAF / audio.play 顺序）
-5. live 字幕文本在 revealUpTo 里更新（聊天房镜像的权威数据源）
-6. 行为验证：跑 verify_tts_playback_loop.js
-"""
+"""check_tts_playback_loop.py - lock TTS playback thread and subtitle reveal loop"""
 import io
 import os
 import re
@@ -59,7 +27,7 @@ def read(p):
 
 
 def strip_line_comments(s):
-    """剥掉整行 // 注释 —— 否则注释里写的 now() 会被当成真实调用。"""
+
     return "\n".join("" if re.match(r"^\s*//", ln) else ln for ln in s.split("\n"))
 
 

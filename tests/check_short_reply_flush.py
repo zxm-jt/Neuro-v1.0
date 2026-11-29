@@ -1,17 +1,5 @@
 # -*- coding: utf-8 -*-
-"""check_short_reply_flush.py —— 短回复不许被吞
-
-【为什么需要这条测试】
-流式路径为了先看清开头是不是 SILENT_TURN，会把正文攒在 _head_buf 里，
-攒够 11 个字符才转发。流结束时如果没攒够，这段文本曾被整个丢掉 ——
-"I hear you."（10 字）或纯表情 "[blush]"（7 字）一个字都到不了前端：
-不出声、不显示字幕，用户看到的就是"她好像没回"。
-
-同时补了前端兜底：本轮若没有任何文字进 TTS，就没有音频去驱动字幕，
-必须把正文直接摆上屏。
-
-这里做源码级断言（和本目录其它 check_* 一致），不依赖起服务。
-"""
+"""check_short_reply_flush.py —— 短回复不许被吞"""
 import io
 import os
 import re
@@ -33,12 +21,6 @@ def ck(name, cond, detail=""):
 
 srv = io.open(os.path.join(ROOT, "backend", "neuro_server.py"), encoding="utf-8").read()
 
-# 【2026-11-22 修 · 测试误报】原来这几条断言靠中文注释文案定位
-# （"【短回复兜底】"/"【无音频也要有字】"）。但开源版那一轮
-# "cleanup: strip all comments" 把中文注释全删了，注释不在、代码在，
-# 测试就误报成"功能缺失"。
-# 改成按【代码结构】定位：锚点是真实存在、且两边写法完全一致的语句。
-# —— 注释可以随便改，代码结构不会骗人。
 FLUSH_ANCHOR = "if not _head_done and _head_buf.strip():"
 
 print("[1] 后端：流结束前补发没攒够 11 字的正文")
@@ -64,7 +46,6 @@ print("\n[3] 前端：本轮没进 TTS 也要把正文显示出来")
 vc_path = os.path.join(ROOT, "js", "voice-chat.js")
 vc = io.open(vc_path, encoding="utf-8").read()
 ck("记了 TTS 队列基线 _seqBefore", "const _seqBefore = this.ttsProcessor._ttsSeq || 0;" in vc)
-# 【2026-11-22 修 · 测试误报】同样改成按代码结构定位，不再依赖中文注释。
 QUEUED_ANCHOR = "const _queued = (this.ttsProcessor._ttsSeq || 0) > _seqBefore;"
 SHOW_ANCHOR = "if (!_queued && _vis) this.showSubtitle(_vis, 8000);"
 ck("有「无音频也要有字」兜底", QUEUED_ANCHOR in vc and SHOW_ANCHOR in vc)

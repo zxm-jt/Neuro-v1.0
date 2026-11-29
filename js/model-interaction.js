@@ -29,11 +29,11 @@ class ModelInteractionController {
         }
         this.model = null;
         this.app = null;
-        this.emotion = null;        
-        this._exprParams = {};      
+        this.emotion = null;        // 当前情绪词（驱动表情参数）
+        this._exprParams = {};      // 当前表情展开后的「参数 id → 数值」（每帧写入用）
         this._exprHoldTimer = null;
         this._lastMotion = null;
-        this._lastMotionEmotionKey = null;  
+        this._lastMotionEmotionKey = null;  // 上一次"决定动作"时的情绪键（用于去重，避免一句话里动作刷屏）
         this._idleRestoreTimer = null;
         this.interactionWidth = 0;
         this.interactionHeight = 0;
@@ -41,7 +41,7 @@ class ModelInteractionController {
         this.interactionY = 0;
         this.isDragging = false;
         this.dragOffset = { x: 0, y: 0 };
-        this._userPinned = false;   
+        this._userPinned = false;   // 用户手动拖过 → 不再自动贴角（否则一 resize 就被拽回去）
         this._lastWin = { w: 0, h: 0 };
         this._riseRAF = null;
         this._restY = null;
@@ -90,10 +90,12 @@ class ModelInteractionController {
         const originalContainsPoint = this.model.containsPoint;
         this.model.containsPoint = (point) => this._hitRaw(point.x, point.y);
 
+        // 鼠标按下事件（★ 原来能拖动的就是这一套，请勿再改成 window 层）
         this.model.on('mousedown', (e) => {
+            if (this.isDragging) return;
             const point = e.data.global;
             if (this.model.containsPoint(point)) {
-                
+                // 用户要拖了 → 立刻停掉入场上升动画，避免两个动画抢同一个 y
                 if (this._riseRAF) {
                     cancelAnimationFrame(this._riseRAF);
                     this._riseRAF = null;
@@ -103,7 +105,7 @@ class ModelInteractionController {
                 this.dragOffset.x = point.x - this.model.x;
                 this.dragOffset.y = point.y - this.model.y;
                 ipcRenderer.send('set-ignore-mouse-events', { ignore: false });
-                
+                // 【保留的唯一一处修复】手动摆过位置后，resize 不再把她拽回右下角
                 this._userPinned = true;
             }
         });
@@ -113,7 +115,7 @@ class ModelInteractionController {
                 const newX = e.data.global.x - this.dragOffset.x;
                 const newY = e.data.global.y - this.dragOffset.y;
                 this.model.position.set(newX, newY);
-                
+                // 拖动后把静止位置同步为当前位置，否则 resize / 再次入场会被拽回老地方
                 this._restY = newY;
                 this.updateInteractionArea();
             }
@@ -123,7 +125,11 @@ class ModelInteractionController {
             if (this.isDragging) {
                 this.isDragging = false;
                 setTimeout(() => {
-                    if (!this.model.containsPoint(this.app.renderer.plugins.interaction.mouse.global)) {
+                    const p = this._lastPointerPos
+                        || this.app.renderer.plugins.interaction.mouse.global;
+                    if (typeof this._setPenetration === 'function') {
+                        this._setPenetration(_hitWithHysteresis(p.x, p.y), 'mouseup');
+                    } else if (!this.model.containsPoint(p)) {
                         ipcRenderer.send('set-ignore-mouse-events', {
                             ignore: true,
                             options: { forward: true }
@@ -133,42 +139,152 @@ class ModelInteractionController {
             }
         });
 
+        const HIT_EXIT_PAD = 10;
+        const PEN_MIN_GAP_MS = 120;
         let _penetrationOn = false;
-        const _syncPenetration = (winX, winY) => {
-            const on = this._hitModel(winX, winY);
-            if (on === _penetrationOn) return;
+        let _penLastAt = 0;
+        let _penSwitches = 0;
+        let _penTimer = null;
+        let _penPending = null;
+
+        // 是否命中（带迟滞）。已在她身上时判定框放大 10px，避免边缘翻转。
+        const _hitWithHysteresis = (winX, winY) => {
+            if (!_penetrationOn) return this._hitModel(winX, winY);
+            const pad = HIT_EXIT_PAD;
+            const x0 = this.interactionX - pad;
+            const y0 = this.interactionY - pad;
+            const x1 = this.interactionX + this.interactionWidth + pad;
+            const y1 = this.interactionY + this.interactionHeight + pad;
+            return winX >= x0 && winX <= x1 && winY >= y0 && winY <= y1;
+        };
+
+        // 真正发 IPC（带去重）。只在状态确实变了才发。
+        const _applyNow = (on) => {
+            if (on === _penetrationOn) return false;
             _penetrationOn = on;
+            _penLastAt = Date.now();
+            _penSwitches++;
+            try { window.__penSwitchCount = _penSwitches; } catch (e) {   }
             if (on) {
                 ipcRenderer.send('set-ignore-mouse-events', { ignore: false });
-            } else if (!this.isDragging) {
+            } else {
                 ipcRenderer.send('set-ignore-mouse-events', {
                     ignore: true,
                     options: { forward: true }
                 });
             }
+            return true;
         };
 
+        const _setPenetration = (on, why) => {
+            if (on === _penetrationOn) return false;
+            // 拖动中只允许"上"，不允许"下"（否则拖动会被吃掉）
+            if (!on && this.isDragging) { _penPending = null; return false; }
+            const wait = PEN_MIN_GAP_MS - (Date.now() - _penLastAt);
+            if (wait > 0 && !on && !this.isDragging) {
+                _penPending = on;
+                if (!_penTimer) {
+                    _penTimer = setTimeout(() => {
+                        _penTimer = null;
+                        const want = _penPending;
+                        _penPending = null;
+                        if (want !== null) _applyNow(want);
+                    }, wait);
+                }
+                return false;
+            }
+            _penPending = null;
+            return _applyNow(on);
+        };
+
+        this._setPenetration = _setPenetration;
+
         window.addEventListener('mousemove', (e) => {
-            
+            this._lastMouseAt = Date.now();
+            this._lastPointerPos = { x: e.clientX, y: e.clientY };
+            // 拖动中不切换穿透，否则会把鼠标事件吃掉、拖动中断
             if (this.isDragging) return;
-            _syncPenetration(e.clientX, e.clientY);
+            _setPenetration(_hitWithHysteresis(e.clientX, e.clientY), 'mousemove');
         });
 
         this.model.on('mouseover', () => {
             if (this.model.containsPoint(this.app.renderer.plugins.interaction.mouse.global)) {
-                _penetrationOn = true;
-                ipcRenderer.send('set-ignore-mouse-events', { ignore: false });
+                _setPenetration(true, 'mouseover');
             }
         });
 
         this.model.on('mouseout', () => {
-            if (!this.isDragging) {
-                ipcRenderer.send('set-ignore-mouse-events', {
-                    ignore: true,
-                    options: { forward: true }
-                });
-            }
+            _setPenetration(false, 'mouseout');
         });
+
+        const _canvasEl = () => document.getElementById('canvas') || this.app.view;
+        this._dragStartedAt = 0;
+
+        const _dragEndClean = (why) => {
+            if (!this.isDragging) return;
+            this.isDragging = false;
+            this._dragEndedAt = Date.now();
+            const p = this._lastPointerPos
+                || this.app.renderer.plugins.interaction.mouse.global;
+            _setPenetration(_hitWithHysteresis(p.x, p.y), 'dragend:' + (why || ''));
+        };
+        this._dragEndClean = _dragEndClean;
+
+        window.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 || this.isDragging) return;
+            const tg = e.target;
+            if (tg && /^(INPUT|TEXTAREA|BUTTON|SELECT|A)$/.test(tg.tagName || '')) return;
+            if (!this._hitModel(e.clientX, e.clientY)) return;
+            this._lastPointerPos = { x: e.clientX, y: e.clientY };
+            try { _canvasEl().setPointerCapture(e.pointerId); } catch (err) {   }
+            this.isDragging = true;
+            this.dragOffset.x = e.clientX - this.model.x;
+            this.dragOffset.y = e.clientY - this.model.y;
+            this._userPinned = true;
+            this._dragStartedAt = Date.now();
+            if (this._riseRAF) {
+                cancelAnimationFrame(this._riseRAF);
+                this._riseRAF = null;
+                this.model.alpha = 1;
+            }
+            ipcRenderer.send('set-ignore-mouse-events', { ignore: false });
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!this.isDragging) return;
+            this._lastPointerMoveAt = Date.now();
+            this._lastPointerPos = { x: e.clientX, y: e.clientY };
+            const nx = e.clientX - this.dragOffset.x;
+            const ny = e.clientY - this.dragOffset.y;
+            this.model.position.set(nx, ny);
+            this._restY = ny;
+            this.updateInteractionArea();
+        });
+
+        window.addEventListener('pointerup', () => _dragEndClean('pointerup'));
+        window.addEventListener('pointercancel', () => _dragEndClean('pointercancel'));
+        window.addEventListener('blur', () => _dragEndClean('blur'));
+        document.addEventListener('mouseup', () => _dragEndClean('mouseup'), true);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) _dragEndClean('hidden');
+        });
+
+        this._dragWatchdog = setInterval(() => {
+            if (!this.isDragging) return;
+            if (Date.now() - (this._dragStartedAt || 0) > 20000) {
+                this._logEmotion('拖动 20s 未收到松手事件 → 强制收尾（防穿透卡死）');
+                _dragEndClean('watchdog');
+            }
+        }, 2000);
+
+        this._penHealTimer = setInterval(() => {
+            if (this.isDragging) return;
+            if (Date.now() - (this._lastMouseAt || this._lastPointerMoveAt || 0) > 1000) return;
+            const p = this._lastPointerPos
+                || this.app.renderer.plugins.interaction.mouse.global;
+            const hit = _hitWithHysteresis(p.x, p.y);
+            if (hit !== _penetrationOn) _setPenetration(hit, 'self-heal');
+        }, 600);
 
         let _lastClickAt = 0;
         this.model.on('click', (e) => {
@@ -178,7 +294,7 @@ class ModelInteractionController {
                 ? e.data.global
                 : this.app.renderer.plugins.interaction.mouse.global;
 
-            
+            // 双击判定要在"普通点击"之前，否则第一下已经播了 TapBody
             const now = Date.now();
             if (now - _lastClickAt < 350) {
                 _lastClickAt = 0;
@@ -283,7 +399,6 @@ class ModelInteractionController {
 
     setMouthOpenY(v) {
         if (!this.model) return;
-        
         this._mouthValue = Math.max(0, Math.min(1.0, +v || 0));
         this._mouthUntil = this._now() + 400;
         this._setEmotionParam('ParamMouthOpenY', this._mouthValue);
@@ -314,7 +429,7 @@ class ModelInteractionController {
             try {
                 this._applyLiveParams();
             } catch (e) {
-                
+                // 口型写入失败绝不能炸掉渲染 —— 但也不能完全静默
                 if (!this._warnedLive) {
                     this._warnedLive = true;
                     console.warn('[口型] 写入失败:', e && (e.message || e));
@@ -409,7 +524,7 @@ class ModelInteractionController {
             availableGroups: avail,
             rng,
         });
-        
+        // 情绪切换过才更新"上次决定动作的情绪"，避免同一情绪反复掷骰
         if (plan.changed) this._lastMotionEmotionKey = key;
         if (plan.play && plan.group) {
             this._playMotionGroup(plan.group, 'emo:' + key, { emotionKey: key });
@@ -424,7 +539,7 @@ class ModelInteractionController {
         const ms = expr.hold || 3000;
         this._exprHoldTimer = setTimeout(() => {
             this._exprHoldTimer = null;
-            
+            // 只在"还是这个表情"时才回落（中间换过别的表情就别动它）
             if (this.emotion !== key) return;
             this._logEmotion(`  · ${key} 保持 ${ms}ms 到 → 回落中性`);
             this.emotion = 'neutral';
@@ -473,7 +588,7 @@ class ModelInteractionController {
         if (this._lastMotion && this._lastMotion.group === group
             && now - this._lastMotion.at < cooldown) {
             this._logEmotion(`  · ${group} 冷却中(${cooldown}ms)，跳过`);
-            return;   
+            return;   // 冷却中，避免同一动作反复叠加
         }
         const mm = this.model.internalModel.motionManager;
         const defs = mm && mm.definitions ? mm.definitions[group] : null;
@@ -505,7 +620,7 @@ class ModelInteractionController {
             this._lastMotion = { group, idx, at: now };
             this._scheduleIdleRestore(group, opts.maxMs);
         } catch (e) {
-            
+            // 分组名写错 / 该组为空时不要打断对话，但必须留痕
             this._logEmotion(`  ★ motion(${group}) 同步抛错: ${e && e.message}`);
         }
     }
@@ -611,7 +726,7 @@ class ModelInteractionController {
             this._exprSmoothMs = smoothMs;
         }
         if (!smoothMs) {
-            
+            // 默认路径：和改动前逐字一致
             for (const id of Object.keys(target)) cm.setParameterValueById(id, target[id]);
             return;
         }
@@ -636,7 +751,7 @@ class ModelInteractionController {
         for (const id of Object.keys(out)) cm.setParameterValueById(id, out[id]);
     }
 
-    
+    // 一次设左右两个参数（模型把左边和右边拆成两个独立参数）。
     _setPair(leftId, rightId, v) {
         this._setEmotionParam(leftId, v);
         this._setEmotionParam(rightId, v);

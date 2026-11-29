@@ -1,26 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-check_subtitle_order.py —— 锁住"她的字幕不能跑到我说的话上面"
-
-【回归背景】
-用户报：聊天房面板里，她的实时逐字字幕行（无 [时间] neuro: 前缀、末尾带蓝色 ▍）
-出现在【用户后来那条消息的上方】。根因是打字机游标只认"下一条未播的 neuro 行"，
-不认轮次 —— 新一段语音会把内容灌进上一轮遗留的行。
-
-【断言】
-1. 存在 __isUserLine()：同时认 cmd: 与 user: 两种用户前缀
-   （原版后端写 cmd:，开源版写 user:，只认一种会让护栏恒为 -1，等于没护栏）
-2. __lineMode 带 lastUser 参数，且用户行之前的 neuro 行整行显示
-3. __applyTtsProgress 计算 lastUserIdx
-4. segToken 分支 base 有 lastUserIdx 下界
-5. 兼容分支 base2 有 lastUserIdx 下界
-6. 保持游标的条件带 __typer.idx >= lastUserIdx
-7. live 定位与 liveInRow 前缀基准跳过旧轮
-8. paint() 把 lastUserIdx 传给 __lineMode
-9. __roomApply 不引用未定义的 cmd（v1.0 曾因机械改名留下 ReferenceError）
-10. 用户消息 CSS 类名两套都认（.msg.cmd / .msg.user）
-11. 后端 chat_log 截断保留首行 session 标记
-"""
+"""check_subtitle_order.py - lock subtitle order: never above the user message"""
 import io
 import json
 import os

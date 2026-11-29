@@ -9,8 +9,8 @@ const BARGE_BAND_RATIO = 0.45;
 const BARGE_BP_HP_HZ = 300;
 const BARGE_BP_LP_HZ = 3000;
 const STREAM_MAX_BUFFERED = 512 * 1024;
-const RECORD_MAX_MS = 6000;   
-const MIN_SPEECH_MS = 300;    
+const RECORD_MAX_MS = 6000;   // 单次录音上限，超时强制提交
+const MIN_SPEECH_MS = 300;    // 录到这么久才提交，避免半句话
 const ECHO_TAIL_MS = 400;
 const GAIN = 40;
 
@@ -32,9 +32,9 @@ const F0_MIN_INTERVAL_MS = 60;
 const IDLE_PROBE_MS = 250;
 
 const GATE_MARGIN = 0.010;
-const LO_ABS = 0.026;         
-const NOISE_FLOOR_MIN = 0.004; 
-const NOISE_FLOOR_MAX = 0.050; 
+const LO_ABS = 0.026;         // 结束阈值下限，必须低于起音阈值以形成迟滞
+const NOISE_FLOOR_MIN = 0.004; // 噪声基底下限
+const NOISE_FLOOR_MAX = 0.050; // 噪声基底上限（防止把说话学成噪声）
 const END_MS = 420;
 
 const F0_CLARITY_MIN = 0.30;
@@ -46,7 +46,7 @@ const BARGE_F0_MAX_HZ = 165;
 
 const FEMALE_F0_MIN_HZ = 165;
 const MALE_F0_MIN_HZ = 75;
-
+// 清晰度下限：低于此说明周期不可信，放行（宁可多送也不丢你的话）。
 const PITCH_GATE_CLARITY_MIN = 0.35;
 const PITCH_GATE_SILENCE_RMS = 0.012;
 const PITCH_GATE_MIN_INTERVAL_MS = 60;
@@ -58,37 +58,33 @@ const BARGE_F0_MIN_HZ = FEMALE_F0_MIN_HZ;
 
 const BARGE_GUARD_MS = 420;
 
-
+// 【方案 C —— 打断最短间隔】一次打断后这么久内不再判，避免摩擦音/爆音连触。
 const BARGE_COOLDOWN_MS = 900;
 
 const ACOUSTIC_MUTE_MS = 2800;
-const ACOUSTIC_MUTE_MAX_MS = 9000;
+const ACOUSTIC_MUTE_MAX_MS = 3600;
+
+const BARGE_DUCK_MS = 1500;
+const BARGE_DUCK_LEVEL = 0.25;
 
 const CONNECT_TIMEOUT_MS = 2500;
 
-const MERGE_MAX_LEN = 300;         
+const MERGE_MAX_LEN = 300;         // 累积超这个长度立刻提交，防止长段落无限缓冲
 const MERGE_HOLD_MS = 5000;
-
-
-const DIAG_FILE = path.join(__dirname, '..', 'logs', 'asr_diag.log');
-function _diagPath() {
-    try { fs.mkdirSync(path.join(__dirname, '..', 'logs'), { recursive: true }); } catch (e) {   }
-    return DIAG_FILE;
-}
 
 const diag = {
     file: null,
     t0: Date.now(),
     write(kind, msg) {
         try {
-            if (!this.file) this.file = _diagPath();
+            if (!this.file) this.file = path.join(__dirname, '..', 'asr_diag.log');
             const s = ((Date.now() - this.t0) / 1000).toFixed(1);
             fs.appendFileSync(this.file, `[${s}s] ${kind} ${msg}\n`);
         } catch (e) {   }
     },
     clear() {
         try {
-            if (!this.file) this.file = _diagPath();
+            if (!this.file) this.file = path.join(__dirname, '..', 'asr_diag.log');
             fs.writeFileSync(this.file, '');
         } catch (e) {   }
     }
@@ -117,7 +113,7 @@ function toPcm16Le(f32) {
     for (let i = 0; i < n; i++) {
         let v = f32[i];
         v = v > 1 ? 1 : (v < -1 ? -1 : v);
-        
+        // 乘 32767 而不是 32768，避免 +1.0 溢出成 -32768
         view.setInt16(i * 2, v * 32767, true);
     }
     return new Uint8Array(buf);
@@ -240,8 +236,8 @@ function estimateF0(buf, from, to, sampleRate) {
 
 class ASRProcessor {
     constructor(vadUrl, asrUrl, config = null) {
-        this.vadUrl = vadUrl;     
-        this.asrUrl = asrUrl;     
+        this.vadUrl = vadUrl;     // 仅保留参数兼容；不再连接后端 VAD
+        this.asrUrl = asrUrl;     // ASR 识别接口（/v1/upload_audio，WS 不可用时的兜底）
 
         this.streamWsUrl = (config && config.asr && config.asr.stream_url) || null;
 
@@ -293,7 +289,7 @@ class ASRProcessor {
         this._ring = null;
         this._ringW = 0;
         this._ringFilled = 0;
-        this._win = null;         
+        this._win = null;         // 复用判定窗（避免每帧分配）
         this._winLen = 0;
 
         this.recordingBuf = [];
@@ -304,6 +300,9 @@ class ASRProcessor {
         this._loudSince = 0;
         this._lastSpeakEndAt = 0;
         this._recStartedAt = 0;
+        this._recCooldownUntil = 0;
+        this._recStrikes = 0;
+        this._legacyMutedUntil = 0;
         this._noiseFloor = 0.010;
         this._bargeHits = 0;
         this._bargeFired = false;
@@ -336,7 +335,7 @@ class ASRProcessor {
         }
     }
 
-    
+    // 取最近 n 个样本（按时间顺序），用于录音开头的回溯拼接
     _ringTail(n) {
         const cap = this._ring.length;
         const m = Math.min(n, this._ringFilled);
@@ -377,8 +376,8 @@ class ASRProcessor {
 
     _noiseTemplate = null;
     _noiseBins = 0;
-    _noiseLearnMs = 0;          
-    _noiseFrozen = false;       
+    _noiseLearnMs = 0;          // 已累计学习时长（太短不可信）
+    _noiseFrozen = false;       // 说话/录音期间冻结，避免把人声学成噪声
 
     _hann(size) {
         this._hannCache = this._hannCache || new Map();
@@ -613,7 +612,7 @@ class ASRProcessor {
                 ? 1
                 : (0.22 / Math.max(_inRms, _NOISE_GATE));
             _g = Math.min(Math.max(_g, 1), GAIN);
-            
+            // 平滑：快起慢落（说话瞬间立刻跟上，安静时慢慢回落，避免噪声被放大）
             this._gainSm = this._gainSm ? (0.6 * this._gainSm + 0.4 * _g) : _g;
             const _gain = this._gainSm;
             for (let i = 0; i < n; i++) {
@@ -629,7 +628,6 @@ class ASRProcessor {
                 this._streamSendAudio(toPcm16Le(f32));
             }
 
-            
             if (this.isRecording) {
                 for (let i = 0; i < n; i++) this.recordingBuf.push(data[i]);
             }
@@ -654,7 +652,7 @@ class ASRProcessor {
                             + `(${sp.ratio >= SPECTRAL_VOICE_MIN ? '谱减判据' : (_loudEnough ? '能量兜底' : '未学噪声模板')})`
                             + ` → 已恢复`);
                     }
-                    
+                    // 否则：只是风扇/电流，不解除挂起（省 CPU，也避免误打断）
                 }
                 return;
             }
@@ -676,7 +674,7 @@ class ASRProcessor {
                     const holdMs = now - this._loudSince;
                     if (holdMs >= FALLBACK_HOLD_MS && now >= this._echoBlockedUntil) {
                         if (this._streamOnline()) {
-                            
+                            // 流式在跑 → 不开录（旧路径整体停用）
                         } else {
                             diag.write('F0', `基频未命中但电平持续偏高（${holdMs}ms, `
                                 + `RMS=${r.toFixed(4)} > ${(hiGate * FALLBACK_LEVEL_RATIO).toFixed(4)}）`
@@ -691,7 +689,6 @@ class ASRProcessor {
                         return;
                     }
                 } else if (loud && !_specOk) {
-                    
                     const _gate2 = Math.max(LO_ABS, this._noiseFloor + GATE_MARGIN);
                     const _loud2 = r > Math.max(_gate2 * 1.6, this._noiseFloor + 0.014);
                     if (_loud2 && !this._streamOnline() && now >= this._echoBlockedUntil) {
@@ -886,10 +883,24 @@ class ASRProcessor {
     _fireBargeIn() {
         this._bargeHits = 0;
         this._bargeLoudSince = 0;
-        if (this._bargeFired) return;   
+        if (this._bargeFired) return;   // 她这一轮只提示一次，避免反复 abort
         this._bargeFired = true;
         this._bargeCooldownUntil = Date.now() + BARGE_COOLDOWN_MS;
         this._streamSend({ interrupt: true, hint: 'acoustic' });
+
+        const _now = Date.now();
+        this._bargeMuteStartedAt = _now;
+        this._bargeMuteUntil = _now + BARGE_DUCK_MS;
+        this._bargeMuteActive = true;
+        try {
+            if (this.onAcousticMute) this.onAcousticMute();
+            diag.write('BARGE', `声学让位：音量压到 ${BARGE_DUCK_LEVEL}，窗口 ${BARGE_DUCK_MS}ms，`
+                + '等 ASR 文本确认后真停播');
+        } catch (e) {
+            diag.write('BARGE', 'onAcousticMute 回调异常 ' + e.message);
+        }
+        this._armBargeMuteWatchdog();
+
         if (this.onBargeIn) {
             try { this.onBargeIn(); } catch (e) { diag.write('BARGE', 'onBargeIn 回调异常 ' + e.message); }
         }
@@ -911,6 +922,8 @@ class ASRProcessor {
             }
         }
         if (was) diag.write('BARGE', `解除声学静音（${why || '未说明'}）`);
+
+        this._bargeFired = false;
     }
 
     startRecording() {
@@ -918,6 +931,16 @@ class ASRProcessor {
 
         if (this._streamOnline()) return;
         if (this.isProcessingAudio) return;
+        const _nowRec = Date.now();
+        if (this._legacyMutedUntil && _nowRec < this._legacyMutedUntil) {
+            if (!this._legacyMuteLogged || _nowRec - this._legacyMuteLogged > 5000) {
+                this._legacyMuteLogged = _nowRec;
+                diag.write('REC', `熔断中（连续白录 ${this._recStrikes} 次），`
+                    + `${Math.ceil((this._legacyMutedUntil - _nowRec) / 1000)}s 内不再自动开录`);
+            }
+            return;
+        }
+        if (this._recCooldownUntil && _nowRec < this._recCooldownUntil) return;
 
         this.isRecording = true;
         this._silenceStart = 0;
@@ -960,7 +983,7 @@ class ASRProcessor {
         this._silenceStart = 0;
         this._noiseFrozen = true;
 
-        
+        // 这段是不是"你主动打断"录下的 —— 带进 _recognize，避免被回声闸门误杀
         isBarge = this._bargeInSegment;
         this._bargeInSegment = false;
 
@@ -978,7 +1001,7 @@ class ASRProcessor {
                 const from = mid + off;
                 if (from < 0 || from + this._winLen > slice.length) continue;
                 const r = this._spectralSubtractRatio(slice, from, from + this._winLen);
-                if (!r.learned) { worst = 1; break; }   
+                if (!r.learned) { worst = 1; break; }   // 模板不可信→放行
                 if (r.ratio > worst) worst = r.ratio;
             }
             if (worst < SPECTRAL_VOICE_MIN) {
@@ -1028,6 +1051,18 @@ class ASRProcessor {
         return false;
     }
 
+    _noteLegacyResult(ok) {
+        this._recCooldownUntil = Date.now() + 1200;
+        if (ok) { this._recStrikes = 0; return; }
+        this._recStrikes = (this._recStrikes || 0) + 1;
+        if (this._recStrikes >= 3) {
+            this._recStrikes = 0;
+            this._legacyMutedUntil = Date.now() + 60000;
+            diag.write('REC', '连续 3 段白录（噪声/空文本）→ 兜底录音熔断 60s，'
+                + '只保留流式通道（流式掉线时会自动恢复）');
+        }
+    }
+
     async _recognize(slice, recStart, recEnd, isBarge) {
         diag.write('ASR', `▶ 进入识别 ${(slice.length / this.micSampleRate).toFixed(2)}s → ${this.asrUrl}`);
         const ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -1054,11 +1089,14 @@ class ASRProcessor {
             if (r.status === 'success' && r.text) {
                 if (isNoise(r.text)) {
                     diag.write('ASR', `识别结果疑似噪声(${r.text.slice(0, 30)})，丢弃 → 不触发回答`);
+                    this._noteLegacyResult(false);
                 } else {
                     this._pushToMergeBuffer(r.text, r.raw);
+                    this._noteLegacyResult(true);
                 }
             } else {
                 diag.write('ASR', `无文本 → 当作噪声，不触发 (status=${r.status} message=${r.message || '无'} raw=${r.raw !== undefined ? '有' : '无'})`);
+                this._noteLegacyResult(false);
             }
         } catch (e) {
             const aborted = !!(ac && ac.signal && ac.signal.aborted);
@@ -1066,15 +1104,15 @@ class ASRProcessor {
                                 : (e && (e.message || String(e)));
             diag.write('ASR', (aborted ? '⏱ ' : '✗ ') + '请求失败 ' + msg);
             console.error('[ASR] 识别请求失败:', msg);
-            this._notifyAsrError(aborted ? "I can't reach my ears right now (backend silent for 45s)."
-                                         : "I can't reach my ears right now (" + msg + ").");
+            this._notifyAsrError(aborted ? '耳朵连不上了（后端 45 秒没响应）'
+                                         : '耳朵连不上了（' + msg + '）');
         } finally {
             if (toTimer) clearTimeout(toTimer);
             this.asrLocked = false;
             if (this._asrQueue.length > 0) {
                 const next = this._asrQueue.shift();
                 diag.write('ASR', `继续处理队列中下一段（剩余=${this._asrQueue.length}）`);
-                
+                // 让出一点间隙，避免连续解码把 CPU 打满
                 setTimeout(() => {
                     if (this.asrLocked) {
                         this._asrQueue.unshift(next);
@@ -1197,7 +1235,7 @@ class ASRProcessor {
     pauseRecording() {
         this.isProcessingAudio = true;
         this._speakStartedAt = Date.now();
-        this._lastSpeakEndAt = 0;   
+        this._lastSpeakEndAt = 0;   // 说话尚未结束，此刻不能作为"重叠"判据
 
         this._streamSend({ tts: 1 });
         this._ttsGateMayBeStuck = true;
@@ -1266,13 +1304,13 @@ class ASRProcessor {
     resumeMic() {
         this.suspended = false;
         this._silenceStart = 0;
-        this._f0LockUntil = 0;   
+        this._f0LockUntil = 0;   // 恢复监听时清掉免疫期，否则你开口的第一个字可能被吞
         this._bargeHits = 0;
         this._streamSend({ paused: false });
         diag.write('MIC', '恢复监听(paused 清除，整体重置)');
     }
 
-    
+    // 建立流式连接。幂等：已连接/正在连接则直接返回。
     connectStream() {
         if (this._ws && (this._ws.readyState === 0 || this._ws.readyState === 1)) return;
         const url = this.streamWsUrl;
@@ -1307,7 +1345,7 @@ class ASRProcessor {
             diag.write('STREAM', '已连接（持续录音模式：音频常送，有文本才反应）');
         };
         this._ws.onmessage = (ev) => {
-            
+            // 【代号校验】旧连接残留的消息不能当成新内容
             if (!_isCurrent()) return;
             this._onStreamMessage(ev);
         };
@@ -1315,7 +1353,7 @@ class ASRProcessor {
             diag.write('STREAM', '连接出错');
         };
         this._ws.onclose = () => {
-            
+            // 【代号校验】旧连接的 onclose 不能影响新连接的状态
             if (!_isCurrent()) {
                 diag.write('STREAM', `忽略旧连接的 onclose（cid=${_cid}）`);
                 return;
@@ -1323,7 +1361,6 @@ class ASRProcessor {
             this._lastCloseAt = Date.now();
             this._stopHeartbeat();
             diag.write('STREAM', '连接关闭');
-            
             this._forceReconnect('onclose');
         };
         try {
@@ -1342,7 +1379,7 @@ class ASRProcessor {
                 try { rs = ws.readyState; } catch (e) { rs = 3; }
                 if (rs === 1) return;
                 diag.write('STREAM', `建连超时（readyState=${rs}），强制重连以恢复语音识别`);
-                
+                // 【关键】先把 'reconnecting' 归位，否则下面的 _forceReconnect 会被守卫吞掉
                 this._wsState = 'closed';
                 this._forceReconnect('connect-timeout');
             }, CONNECT_TIMEOUT_MS);
@@ -1417,8 +1454,8 @@ class ASRProcessor {
         if (!this._streamOnline()) return;
         if (!this._deferredAudio) { this._deferredAudio = []; this._deferredAudioSize = 0; }
         const sizeOf = (b) => b.byteLength || b.length || 0;
-        const CAP = 2 * 1024 * 1024;   
-        
+        const CAP = 2 * 1024 * 1024;   // 暂存上限 ≈64 秒 16k PCM16
+        // 【作用】把一帧压进暂存队列；超上限时丢【最旧】的，保住刚说出口的尾句。
         const defer = (b) => {
             let size = this._deferredAudioSize || 0;
             while (this._deferredAudio.length && size + sizeOf(b) > CAP) {
@@ -1428,7 +1465,7 @@ class ASRProcessor {
             this._deferredAudioSize = Math.max(0, size) + sizeOf(b);
         };
         if (ws.bufferedAmount > STREAM_MAX_BUFFERED) { defer(pcm16); return; }
-        
+        // 【作用】socket 缓过来了：按原时间顺序先补发暂存帧，再发当前帧。
         const backlog = this._deferredAudio.splice(0);
         this._deferredAudioSize = 0;
         let i = 0;
@@ -1437,7 +1474,7 @@ class ASRProcessor {
             try { ws.send(backlog[i]); } catch (e) {   }
         }
         if (i < backlog.length) {
-            
+            // 又堵了：剩余暂存帧连同当前帧一起留下，顺序不乱
             for (let j = i; j < backlog.length; j++) defer(backlog[j]);
             defer(pcm16);
             return;
@@ -1494,7 +1531,7 @@ class ASRProcessor {
         this._uttTimer = setTimeout(() => this._flushStreamUtterance(), wait);
     }
 
-    
+    // 【作用】把攒着的碎片拼成整句，交给唯一的对话入口。
     _flushStreamUtterance() {
         if (this._uttTimer) { clearTimeout(this._uttTimer); this._uttTimer = null; }
         const p = this._uttPending;
@@ -1551,7 +1588,7 @@ class ASRProcessor {
         this._submitStreamUtterance(cp.text, cp.raw, { duringTts: cp.duringTts });
     }
 
-    
+    // 【作用】提交整句：文本门控打断 + 回调上层。异常必须落盘，不能静默。
     _submitStreamUtterance(text, raw, opts) {
         const _duringTts = !!(opts && opts.duringTts)
         const _ttsPlayingNow = !!(this.isTtsPlaying && typeof this.isTtsPlaying === 'function'
@@ -1559,7 +1596,6 @@ class ASRProcessor {
         if (this.isProcessingAudio || _duringTts || _ttsPlayingNow || this._ttsGateMayBeStuck) {
             this._streamSend({ tts: 0, interrupt: true });
             this._ttsGateMayBeStuck = false;
-            
             this._clearCrossPending('文本门控打断');
             diag.write('BARGE', `文本门控打断：收到新文本 "${text.slice(0, 30)}" → 停止语音输出并撤掉后端 TTS 门控`);
         }
@@ -1609,4 +1645,4 @@ class ASRProcessor {
     }
 }
 
-module.exports = { ASRProcessor, diag };
+module.exports = { ASRProcessor, diag, BARGE_DUCK_LEVEL, BARGE_DUCK_MS };

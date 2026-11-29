@@ -25,7 +25,7 @@ const HARD_SEGMENT_CHARS = 120;
 
 const HARD_SPLIT_CHARS_DEFAULT = 300;
 
-
+// 读 config 里的切分上限（非法值一律回落默认值）
 function _cfgHardSplitChars(cfg) {
     const v = Number(cfg && cfg.tts && cfg.tts.hard_split_chars)
     if (!isFinite(v) || v < 40) return HARD_SPLIT_CHARS_DEFAULT
@@ -75,6 +75,17 @@ class EnhancedTextProcessor {
         this._audioPlaying = false;
         this.shouldStop = false;
 
+        this._gate = {
+            enabled: true,
+            holdUntil: 0,
+            startedAt: 0,
+            maxHoldMs: 9000,
+            firstHoldMs: 350,
+            reason: '',
+            heldEver: false,
+            firstDone: false,
+        };
+
         this._segToken = 0;
 
         this.onEmotionCallback = null;
@@ -101,16 +112,16 @@ class EnhancedTextProcessor {
         this.punctuations = [',', '.', '?', '!', '。', '，', '？', '！', '；', ';', '：', ':', '\n'];
         this.maxSegmentChars = 70;
 
-        
+        // 断句时向后寻找的自然边界（优先在这些位置切，避免切断单词）
         this._softBoundaries = [',', '.', '?', '!', ';', ':', '，', '。', '？', '！', '；', '：', ' '];
 
         this.currentFullText = '';
 
         this.pendingSegment = '';
 
-        this.llmFullResponse = '';     
+        this.llmFullResponse = '';     // LLM返回的完整回复文本
         this.displayedText = '';
-        this._liveSubtitleText = '';   
+        this._liveSubtitleText = '';
         this.currentSegmentText = '';
         this._curSegRatePct = '-15%';
         this.syncTextQueue = [];
@@ -120,6 +131,7 @@ class EnhancedTextProcessor {
         this._pendingAudios = new Map();
 
         this._spokenText = '';
+        this._liveRoundText = '';
         this._completedSegments = [];
         this.currentTurn = 0;
         this._currentTurn = 0;
@@ -145,7 +157,7 @@ class EnhancedTextProcessor {
         }
     }
 
-    
+    // 启动文本处理线程 - 顺序处理文本段
     startProcessingThread() {
         if (this._procTimer) return;
         const processNextSegment = async () => {
@@ -174,10 +186,10 @@ class EnhancedTextProcessor {
 
                 const batch = this.textSegmentQueue.splice(0, TTS_PREFETCH);
 
-                
+                // 文本同步队列按【原顺序】入队，保证字幕顺序不乱
                 for (const item of batch) this.syncTextQueue.push(item.text);
 
-                
+                // 在途计数（并发上限用）
                 this._synthInFlight = (this._synthInFlight || 0) + batch.length;
                 this._synthWatchAt = Date.now();
 
@@ -240,14 +252,13 @@ class EnhancedTextProcessor {
         this._procTimer = setTimeout(processNextSegment, 16);
     }
 
-    
+    // 启动音频播放线程 - 顺序播放音频
     startPlaybackThread() {
         if (this._playTimer) return;
         const playNextAudio = async () => {
             if (this.shouldStop) { this._playTimer = null; return; }
             try {
-
-            if (this.audioDataQueue.length > 0 && !this._audioPlaying) {
+            if (this.audioDataQueue.length > 0 && !this._audioPlaying && this.gateOpen()) {
                 const audioPackage = this.audioDataQueue.shift();
 
                 this.currentTurn = (typeof audioPackage.turn === 'number')
@@ -285,40 +296,21 @@ class EnhancedTextProcessor {
                 this.currentSegmentEmotion = audioPackage.emotion;
                 if (audioPackage.emotion) this.setEmotion(audioPackage.emotion);
 
-                // [2026-11-22 fix - playback loop must not die]
-                // This line used to have NO try/catch. Any throw inside
-                // playAudioWithTextSync rejects the whole playNextAudio, so the
-                // `this._playTimer = setTimeout(playNextAudio, 16)` line below is
-                // never reached -> the WHOLE playback thread dies and every later
-                // segment stays silent ("she cannot speak").
-                // The TDZ bug introduced by the 2026-11-22 subtitle-stutter fix
-                // (now() used before it was defined) killed the loop exactly this way.
-                // Now: one bad segment is skipped, the loop keeps going, and the
-                // reschedule moved into `finally` so it always happens.
                 try {
                     await this.playAudioWithTextSync(audioPackage.audio);
                 } catch (e) {
-                    console.error('[tts] playback of one segment failed (skipped, loop continues):', e);
+                    console.error('[tts] 播放单段失败（已跳过该段，循环继续）:', e);
                     try {
                         if (this._subSyncRAF) { cancelAnimationFrame(this._subSyncRAF); this._subSyncRAF = null; }
                         this.currentAudio = null;
                         this._audioPlaying = false;
                         this._fireEnd && this._fireEnd();
-                    } catch (_e2) { /* ignore */ }
+                    } catch (_e2) {   }
                 }
-            }   // end of if (audioDataQueue.length > 0 && !this._audioPlaying)
+            }
             } catch (e) {
-                // [2026-11-22 fix - playback loop must not die]
-                // This layer catches anything else thrown during a round.
-                // Before there was no catch at all, so any error turned
-                // playNextAudio into an unhandled rejection and the playback
-                // thread went silent for good ("she suddenly stops talking").
-                // Now it is logged and swallowed: the loop keeps running.
-                console.error('[tts] playback round threw (ignored, loop continues):', e);
+                console.error('[tts] 播放轮次异常（已忽略，循环继续）:', e);
             } finally {
-                // [2026-11-22 fix - playback loop must not die]
-                // Reschedule inside `finally`: no matter what blew up this round,
-                // the next tick is always queued, so the loop cannot stall.
                 if (!this.shouldStop) {
                     this._playTimer = setTimeout(playNextAudio, 16);
                 } else {
@@ -419,7 +411,7 @@ class EnhancedTextProcessor {
                     if (disposed) break
                     if (!value || !value.length) continue
                     sb.appendBuffer(value)
-                    
+                    // appendBuffer 是异步的：必须等 updateend 才能塞下一块，否则抛 InvalidStateError
                     await new Promise((res) => sb.addEventListener('updateend', res, { once: true }))
                     if (first) {
                         first = false
@@ -429,7 +421,7 @@ class EnhancedTextProcessor {
                 try { if (ms.readyState === 'open' && !sb.updating) ms.endOfStream() } catch (e) {   }
                 doneResolve()
             } catch (e) {
-                
+                // 超时 / 网络断 / 客户端主动 dispose 都会走到这里
                 if (first) { try { firstReject(e) } catch (e2) {   } }
                 doneResolve()
             } finally {
@@ -452,8 +444,6 @@ class EnhancedTextProcessor {
         return 0
     }
 
-    
-    
     _timelineDur(audio, text) {
         try {
             const d = audio && audio.duration
@@ -464,9 +454,6 @@ class EnhancedTextProcessor {
         return { dur: Math.max(est, buffered || 0), exact: false }
     }
 
-    
-    
-    
     _estimateSpeechSeconds(text, rateStr) {
         const s = String(text || '')
         if (!s) return 0
@@ -476,7 +463,8 @@ class EnhancedTextProcessor {
         if (!(perCh > 0.005)) perCh = 0.005
         let units = 0
         for (const ch of s) {
-            units += /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/.test(ch) ? 1.6 : 1
+            if (/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/.test(ch)) units += 1.6
+            else units += 1
         }
         return Math.max(0.4, 0.75 + units * perCh)
     }
@@ -500,7 +488,6 @@ class EnhancedTextProcessor {
                 if (prosody.rate) body.rate = prosody.rate;
             }
 
-            
             if (this._streamEnabled() && this._streamUrl()) {
                 const src = this._openAudioStream(body)
                 try {
@@ -512,7 +499,7 @@ class EnhancedTextProcessor {
                 } catch (e) {
                     console.warn('[tts] 流式合成不可用，回落到整段合成:', e && e.message)
                     try { src.dispose() } catch (e2) {   }
-                    
+                    // 落到下面走老路径
                 }
             }
 
@@ -596,32 +583,18 @@ class EnhancedTextProcessor {
                 ? this._curPage.base : this.displayedText;
             const _myToken = (this._segToken = (this._segToken || 0) + 1);
 
-            
-            
-            
-            
             let _lockedDur = 0;
             let _durExact = false;
             let _durCorrected = false;
-            {
+            const _computeLockedDur = () => {
                 const tl = this._timelineDur(audio, segmentText);
+                return { dur: tl.dur, exact: tl.exact };
+            };
+            {
+                const tl = _computeLockedDur();
                 _lockedDur = tl.dur;
                 _durExact = tl.exact;
             }
-            
-            // [2026-11-22 fix - TDZ fatal bug] now() must be DEFINED BEFORE USE.
-            // The old order was: `let _lastSmoothAt = now();` first, and only later
-            // `const now = ...`. const has a temporal dead zone, so every single
-            // entry into this function threw
-            //   ReferenceError: Cannot access 'now' before initialization
-            // The throw happens BEFORE this segment's audio.play(), so the audio
-            // never even starts; and the error escapes all the way into
-            // startPlaybackThread's playNextAudio (no try/catch there), so the line
-            // `this._playTimer = setTimeout(playNextAudio, 16)` is never reached
-            // -> the WHOLE playback loop dies and every later segment stays silent.
-            // Symptom: "she cannot speak" + "subtitle arrives as one whole sentence"
-            // (the reveal loop never started).
-            // Move the definition ahead of its first use.
             const now = (typeof performance !== 'undefined' && performance.now)
                 ? () => performance.now() : () => Date.now();
 
@@ -634,9 +607,8 @@ class EnhancedTextProcessor {
             const revealUpTo = (n) => {
                 if (_myToken !== this._segToken) return;
                 const upto = units.slice(0, n).map(u => u.text).join('');
-                
-                
                 this._liveSubtitleText = this._joinSubtitle(baseText, upto);
+                this._liveRoundText = this._joinSubtitle(this._spokenText || '', upto);
                 if (typeof showSubtitle === 'function') {
                     showSubtitle(this._liveSubtitleText);
                     const c = document.getElementById('subtitle-container');
@@ -644,8 +616,6 @@ class EnhancedTextProcessor {
                 }
             };
 
-            
-            
             let _lastMouthCt = -1;
             let _mouthMovedAt = now();
             const updateMouth = () => {
@@ -654,16 +624,17 @@ class EnhancedTextProcessor {
                 if (!audio.paused && !audio.ended) {
                     const ct = audio.currentTime || 0;
                     if (ct !== _lastMouthCt) { _lastMouthCt = ct; _mouthMovedAt = now(); }
-                    if (ct > 0 && (now() - _mouthMovedAt) < 160) mv = this.syntheticMouthValue(ct);
+                    const _audible = ct > 0 && (now() - _mouthMovedAt) < 260;
+                    if (_audible) mv = this.syntheticMouthValue(ct);
                 }
-                if (this.onAudioDataCallback) this.onAudioDataCallback(mv);
+                try {
+                    if (this.onAudioDataCallback) this.onAudioDataCallback(mv);
+                } catch (e) {   }
                 if (this.currentAudio === audio) requestAnimationFrame(updateMouth);
             };
 
             const syncSubtitle = () => {
                 if (_myToken !== this._segToken || this.currentAudio !== audio) return;
-                
-                
                 if (!_durExact && !_durCorrected) {
                     try {
                         const d = audio.duration;
@@ -672,26 +643,28 @@ class EnhancedTextProcessor {
                             _durExact = true;
                             _durCorrected = true;
                         }
-                    } catch (e) {  }
+                    } catch (e) {   }
                 }
                 const ct = audio.currentTime || 0;
-                
-                
                 const _audiblyAdvancing = !audio.paused && !audio.ended
                     && (!_isStream || audio.readyState >= 3);
                 if (ct !== _lastSmoothCt) {
                     _lastSmoothCt = ct;
                     _lastSmoothAt = now();
-                } else if (!_audiblyAdvancing) {
+                } else if (_audiblyAdvancing) {
+                } else {
+                    // 暂停/缓冲中：重置锚点，避免恢复播放时墙钟累积导致突跳
                     _lastSmoothAt = now();
                 }
                 const _smoothCt = _audiblyAdvancing
                     ? _lastSmoothCt + Math.min(500, Math.max(0, (now() - _lastSmoothAt) / 1000))
                     : _lastSmoothCt;
                 const ctUse = Math.max(ct, _smoothCt);
-                let prog = _lockedDur > 0 ? (Math.max(0, ctUse) / _lockedDur) : 0;
+                const elapsed = Math.max(0, ctUse);
+                let prog = _lockedDur > 0 ? (elapsed / _lockedDur) : 0;
                 if (!_durExact && !audio.ended) prog = Math.min(prog, 0.99);
                 prog = Math.max(0, Math.min(1, prog));
+                // 揭示数 = 已播比例对应的字数 +1（起步先亮第一个字，避免"播了字幕才出"）。
                 const n = Math.min(total, Math.floor(prog * total) + (prog > 0 ? 1 : 0));
                 if (n > this._curSegRevealed) { this._curSegRevealed = n; revealUpTo(n); }
             };
@@ -727,8 +700,6 @@ class EnhancedTextProcessor {
                 if (!audio.ended && this.currentAudio === audio) {
                     this._subSyncRAF = requestAnimationFrame(_syncLoop);
                 } else {
-                    
-                    
                     if (total > 0 && this._curSegRevealed < total) {
                         this._curSegRevealed = total;
                         revealUpTo(total);
@@ -743,7 +714,7 @@ class EnhancedTextProcessor {
             audio.onended = () => {
                 if (this._subSyncRAF) { cancelAnimationFrame(this._subSyncRAF); this._subSyncRAF = null; }
                 if (total > 0) { this._curSegRevealed = total; revealUpTo(total); }
-                
+                // 收敛嘴型（快速平滑闭合到 0，避免僵硬）
                 if (this.onAudioDataCallback) {
                     let mv = 0.6;
                     const close = () => {
@@ -785,7 +756,7 @@ class EnhancedTextProcessor {
                 resolve();
             };
 
-            
+            // 先启动嘴型循环与字幕同步循环（避免"播了字幕才出"）
             updateMouth();
             revealUpTo(0);
             this._subSyncRAF = requestAnimationFrame(_syncLoop);
@@ -843,15 +814,13 @@ static stripEmotionTags(s) {
 
     static PROSODY_BASE = { pitchHz: 42, ratePct: -15 };
 
-    
-    
-    
     _resolveProsody(emotion) {
         const emo = EnhancedTextProcessor.EMO_PROSODY[emotion];
         if (!emo) return null;
         const cfgTts = (this.config && this.config.tts) || {};
         const basePitch = EnhancedTextProcessor._parseHz(cfgTts.pitch, 42);
         const baseRate = EnhancedTextProcessor._parsePct(cfgTts.rate, -15);
+        // 缺省/非法一律用默认值：配置里写 string 也不能把音高搞成 NaN
         const num = (v, def) => (typeof v === 'number' && isFinite(v)) ? v : def;
         const pitchScale = Math.max(0, Math.min(3, num(cfgTts.emotion_pitch_scale, 0)));
         const rateScale = Math.max(0, Math.min(2, num(cfgTts.emotion_rate_scale, 0.45)));
@@ -872,7 +841,7 @@ static stripEmotionTags(s) {
         const bang = (text.match(/[!！]/g) || []).length;
         const nHits = (re) => (t.match(re) || []).length;
 
-        
+        // —— 愤怒：必须【强信号】才判。单个 hell/ damn 在英文里太常见。
         if (bang >= 3) return 'angry';
         if (/\b(shut up|go away|stupid|idiot|damn you|hell no|forget it|stop it)\b/.test(t)) return 'angry';
         if (/可恶|讨厌|烦死|滚开|混蛋|气死|闭嘴|胡说八道/.test(t)) return 'angry';
@@ -888,12 +857,12 @@ static stripEmotionTags(s) {
         if (/呜{1,}|难过|伤心|想哭|好寂寞|唉{1,}[，。]?/.test(t)) return 'sad';
         if (/\b(i'?m (so )?sad|don'?t cry|feeling lonely|miss you so much|heartbroken|lonely)\b/.test(t)) return 'sad';
 
-        
+        // —— 惊讶：必须成组或强标记
         if (/不会吧|真的吗|天哪|哇哦/.test(t)) return 'surprised';
         if (/\b(omg|wtf|what the|you'?re kidding|no way|unbelievable)\b/.test(t)) return 'surprised';
         if (/[？?][！!]|[！!][？?]/.test(text)) return 'surprised';
 
-        
+        // —— 担心：必须是真的担忧表述，而不是一般的 worry 字样
         if (/\b(i'?m worried|i'?m scared|that'?s scary|we'?re in trouble|help me)\b/.test(t)) return 'worried';
         if (/怎么办|好害怕|糟了|出事了|救救我/.test(t)) return 'worried';
 
@@ -928,7 +897,7 @@ static stripEmotionTags(s) {
             if (this.onExpressionOnlyCallback) {
                 this.onExpressionOnlyCallback();
             } else if (this.onEndCallback) {
-                
+                // 没有专门回调时，退回"正常结束"的路径（至少能解锁 ASR）
                 this.onEndCallback();
             }
         } catch (e) {   }
@@ -992,6 +961,17 @@ static stripEmotionTags(s) {
         this.textSegmentQueue.push({ text: seg, emotion, pageIdx: this._pgIdx,
             pageBase: _pageBase, turn: this._currentTurn,
             sentIdx, strong: local.strong, localEmotion: local.key });
+
+        try {
+            const g = this._gate;
+            if (g && !g.firstDone && !this._audioPlaying) {
+                g.firstDone = true;
+                this._gateCfg();
+                if (g.enabled && g.firstHoldMs > 0 && !this.gateWasHeld()) {
+                    this.gateHold(g.firstHoldMs, 'first-segment', { markHeld: false });
+                }
+            }
+        } catch (e) {   }
     }
 
     setAiEmotionSequence(arr) {
@@ -1011,7 +991,7 @@ static stripEmotionTags(s) {
         let start = 0;
 
         while (start < text.length) {
-            
+            // 【C2】本实例的硬切上限：config.tts.hard_split_chars（默认 300）
             const HARD_SPLIT_CHARS = this._hardSplitChars
                 || (this._hardSplitChars = _cfgHardSplitChars(this.config));
             if (text.length - start <= HARD_SPLIT_CHARS) break;
@@ -1043,7 +1023,7 @@ static stripEmotionTags(s) {
             }
 
             const seg = text.slice(start, cut)
-                
+                // 唯一保留的规整：标点前的空格是切分副作用（"user. " → "user."）
                 .replace(/\s+([.,!?;:])/g, '$1');
             if (seg.trim()) out.push(seg);
             start = cut;
@@ -1167,7 +1147,7 @@ static stripEmotionTags(s) {
             /\b(?:console\.log|console\.error|console\.warn)\s*\(/i,
             /\b(?:const|let|var)\s+\w+\s*=\s*(?:function|=>|require\s*\(|new\s+)/i,
             /=>\s*\{/i,
-            /\b(?:npm\s+(?:install|run|init|start|build)|pip\s+install|git\s+(?:clone|commit|push|pull|add)|curl\s+-|wget\s+-|chmod\s+\+|chown\s+)\b/i, 
+            /\b(?:npm\s+(?:install|run|init|start|build)|pip\s+install|git\s+(?:clone|commit|push|pull|add)|curl\s+-|wget\s+-|chmod\s+\+|chown\s+)\b/i, // Shell 命令（带明确参数，避免误伤 "cd to"/"ls the" 口语）
             /#!\/bin\/(?:ba)?sh/i,
             /\bfunc\s+\w+\s*\([^)]*\)\s*[A-Za-z0-9_.\[\]]*\s*\{/i,
             /\bpackage\s+main\b/i,
@@ -1188,7 +1168,7 @@ static stripEmotionTags(s) {
             /<\s*iostream\s*>/i,
             /\{\s*\}/,
             /\b(?:elif|elif\s+.*:|else\s*:)\b/i,
-            /\b(?:self|cls)\s*[,)]/i,              
+            /\b(?:self|cls)\s*[,)]/i,              // Python self/cls 参数
             /\b(?:lambda|yield|async|await)\b/i,
         ];
         for (const r of WEAK) if (r.test(s)) score += 40;
@@ -1204,14 +1184,14 @@ static stripEmotionTags(s) {
 
     _cleanSentencePiece(piece) {
         let t = String(piece);
-        
+        // 未闭合的尾巴标签（force 冲刷时的残留）→ 丢弃，不可能是正文
         const open = this._matchOpenTagTail(t);
         if (open) t = t.slice(0, t.length - open.length);
         t = EnhancedTextProcessor.stripEmotionTags(t);
         t = stripEmoji(t);
         t = this._stripCppMarkers(t);
         if (this._looksLikeCode(t)) return '';
-        
+        // 强制英文输出：剥离所有中文字符，防止她中英混杂
         t = t.replace(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/g, '');
         t = t.replace(/\s+([.,!?;:])/g, '$1');
         t = t.replace(/[ \t]{2,}/g, ' ');
@@ -1296,7 +1276,7 @@ static stripEmotionTags(s) {
         }
 
         while (s) {
-            
+            // ① 唯一的常规切点：第一个句末标点之后
             const cut0 = findSentenceEnd(s, 0);
             let cut = cut0;
 
@@ -1309,7 +1289,7 @@ static stripEmotionTags(s) {
 
             if (cut <= 0) break;
 
-            
+            // 切点不得落在未闭合的情绪标签里（标签整体归入下一句）
             cut = this._tagSafeCut(s, cut);
             if (cut <= 0) break;
 
@@ -1343,7 +1323,7 @@ static stripEmotionTags(s) {
         const tail = m[0];
         const before = s.slice(0, s.length - tail.length);
         if (/[.?!,;:]\s*$/.test(before)) return '';
-        
+        // 已经够长（>20 字母）说明不是半个词，而是超长单词/无空格乱码，放行
         if (tail.length >= 20) return '';
         return tail;
     }
@@ -1374,7 +1354,7 @@ _flushWordHold() {
         }
     }
 
-    
+    // 处理完整文本（兼容旧的调用方式）
     async processTextToSpeech(text) {
         if (!text.trim()) return;
 
@@ -1406,7 +1386,7 @@ _flushWordHold() {
             this._subSyncRAF = null;
         }
 
-        
+        // ② 作废【在途的 TTS 合成回调】，否则它们稍后会把旧音频塞回队列。
         this._ttsEpoch = (this._ttsEpoch || 0) + 1;
         this._nextSeqToPush = this._ttsSeq || 0;
         this._pendingAudios = new Map();
@@ -1421,6 +1401,8 @@ _flushWordHold() {
         this._wordHold = '';
         this._wordHoldAt = 0;
         this._punctHold = '';
+
+        try { this.gateRelease('interrupted'); } catch (e) {   }
 
         if (this.currentAudio) {
             try {
@@ -1442,7 +1424,8 @@ _flushWordHold() {
     reset() {
         this.llmFullResponse = '';
         this.displayedText = '';
-        this._liveSubtitleText = '';   
+        this._liveSubtitleText = '';
+        this._liveRoundText = '';
         this.currentSegmentText = '';
         this._curSegRatePct = '-15%';
         this.pendingSegment = '';
@@ -1452,15 +1435,22 @@ _flushWordHold() {
         this._completedSegments = [];
         this._curSegTotal = 0;
         this._curSegRevealed = 0;
-        
+        // 清掉跨 chunk 的标签缓冲，否则上一轮扣下的半个标签会漏到下一轮
         this._tagHold = '';
         this._wordHold = '';
         this._wordHoldAt = 0;
         this._fastFirstSegDone = false;
+        if (this._gate) {
+            this._gate.holdUntil = 0;
+            this._gate.startedAt = 0;
+            this._gate.heldEver = false;
+            this._gate.firstDone = false;
+            this._gate.reason = '';
+        }
         this._punctHold = '';
-        
+        // 按句缓冲同样要清：否则上一轮没说完的半句会漏到下一轮
         this._sentenceBuf = '';
-        
+        // 本轮情绪也要清：否则上一轮的 happy 会一直贴到下一轮的每一段上
         this._roundEmotion = null;
 
         if (this._subRAF) { cancelAnimationFrame(this._subRAF); this._subRAF = null; }
@@ -1469,7 +1459,7 @@ _flushWordHold() {
         this._fillGen = (this._fillGen || 0) + 1;
         if (this._subSyncRAF) { cancelAnimationFrame(this._subSyncRAF); this._subSyncRAF = null; }
 
-        
+        // 清空所有队列（先清，避免下面触发 onended 时误判"播放完成"）
         this.textSegmentQueue = [];
         this.audioDataQueue = [];
         this._ttsEpoch = (this._ttsEpoch || 0) + 1;
@@ -1531,7 +1521,6 @@ _flushWordHold() {
         return this._currentTurn;
     }
 
-    
     discardStaleTurns(maxTurn) {
         const keep = (it) => (it && (it.turn === undefined || it.turn >= maxTurn));
         const before = this.audioDataQueue.length;
@@ -1636,14 +1625,149 @@ _flushWordHold() {
         }
     }
 
+    /** 从 config 读闸门参数（每次读，改配置不用重启）。 */
+    _gateCfg() {
+        const sg = (this.config && this.config.ui && this.config.ui.speech_gate) || {};
+        const g = this._gate;
+        if (g) {
+            g.enabled = (sg.enabled !== false);
+            const fh = Number(sg.first_hold_ms);
+            if (isFinite(fh) && fh >= 0) g.firstHoldMs = Math.min(2000, fh);
+            const mh = Number(sg.max_hold_ms);
+            if (isFinite(mh) && mh >= 1000) g.maxHoldMs = Math.min(20000, mh);
+        }
+        return sg;
+    }
+
+    gateHold(ms, reason, opts) {
+        const g = this._gate;
+        if (!g || !g.enabled) return;
+        const now = Date.now();
+        if (!g.startedAt) g.startedAt = now;
+        const cap = g.startedAt + g.maxHoldMs;
+        const until = Math.min(now + Math.max(0, ms | 0), cap);
+        if (until > g.holdUntil) g.holdUntil = until;
+        g.reason = reason || g.reason || 'hold';
+        if (!opts || opts.markHeld !== false) g.heldEver = true;
+    }
+
+    gateRelease(reason) {
+        const g = this._gate;
+        if (!g) return;
+        if (g.holdUntil) {
+            g.reason = reason || 'release';
+        }
+        g.holdUntil = 0;
+        g.startedAt = 0;
+    }
+
+    gateOpen() {
+        const g = this._gate;
+        if (!g || !g.enabled) return true;
+        if (!g.holdUntil) return true;
+        if (Date.now() >= g.holdUntil) {
+            g.holdUntil = 0;
+            g.startedAt = 0;
+            g.reason = '';
+            return true;
+        }
+        return false;
+    }
+
+    gateWasHeld() {
+        return !!(this._gate && this._gate.heldEver);
+    }
+
+    pendingSpeechText() {
+        const out = [];
+        for (const it of (this.audioDataQueue || [])) {
+            if (it && it.text) out.push(it.text);
+        }
+        for (const it of (this.textSegmentQueue || [])) {
+            if (it && it.text) out.push(it.text);
+        }
+        return out.join(' ').replace(/\s+/g, ' ').trim();
+    }
+
+    async condenseQueuedSpeech(hint, timeoutMs) {
+        const raw = this.pendingSpeechText();
+        if (raw.length < 60) return { ok: false, reason: 'too-short', len: raw.length };
+        const _to = Math.max(800, timeoutMs || 2600);
+        const t0 = Date.now();
+        let ac = null;
+        let timer = null;
+        try {
+            const _g = (typeof global !== 'undefined' && global) ? global : {};
+            const base = (typeof _g.__neuroApiBase === 'string' && _g.__neuroApiBase)
+                ? _g.__neuroApiBase.replace(/\/+$/, '')
+                : 'http://127.0.0.1:6006';
+            ac = new AbortController();
+            timer = setTimeout(() => { try { ac.abort(); } catch (e) {} }, _to);
+            const resp = await fetch(base + '/v1/condense', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: raw.slice(0, 4000), hint: String(hint || '').slice(0, 300) }),
+                signal: ac.signal,
+            });
+            const j = await resp.json().catch(() => null);
+            if (!j || !j.ok || !String(j.text || '').trim()) {
+                return { ok: false, reason: (j && j.error) || 'empty', ms: Date.now() - t0 };
+            }
+            const short = String(j.text).trim();
+            // 【安全阀】压完反而更长 → 说明模型没在压缩，直接放弃
+            if (short.length >= raw.length * 0.95) {
+                return { ok: false, reason: 'not-shorter', ms: Date.now() - t0 };
+            }
+            return { ok: true, text: short, ms: Date.now() - t0, from: raw.length };
+        } catch (e) {
+            return { ok: false, reason: (e && e.name) || 'error', ms: Date.now() - t0 };
+        } finally {
+            if (timer) { try { clearTimeout(timer); } catch (e) {} }
+            ac = null;
+        }
+    }
+
+    replacePendingWith(text, expectEpoch) {
+        const t = String(text || '').trim();
+        if (!t) return false;
+        if (typeof expectEpoch === 'number' && (this._ttsEpoch || 0) !== expectEpoch) {
+            return false;
+        }
+        let segs = [];
+        try {
+            segs = this._smartSplit(t) || [];
+        } catch (e) {
+            console.warn('[tts] 压缩文本切句失败，保留原队列:', e);
+            return false;
+        }
+        if (!segs.length) return false;
+        this._ttsEpoch = (this._ttsEpoch || 0) + 1;
+        this._nextSeqToPush = this._ttsSeq || 0;
+        this.audioDataQueue = [];
+        this.textSegmentQueue = [];
+        this.syncTextQueue = [];      // 字幕队列也要清，否则旧文本会配到新音频上
+        this._pendingAudios = new Map();
+        this._synthInFlight = 0;
+        this.pendingSegment = '';
+        this._sentenceBuf = '';
+        this._tagHold = '';
+        this._wordHold = '';
+        this._wordHoldAt = 0;
+        this._punctHold = '';
+        this._pgText = '';
+        this._pgIdx = 0;
+        this._pgTotal = 1;
+        for (const seg of segs) this._enqueueSegment(seg);
+        return true;
+    }
+
     syntheticMouthValue(tSec) {
-        
         const t = (typeof tSec === 'number' && isFinite(tSec))
             ? tSec
             : ((typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000);
         const base = (Math.sin(t * 2 * Math.PI * 4.2) + 1) / 2;
         const jitter = 0.12 * Math.sin(t * 2 * Math.PI * 13);
-        const breath = 0.86 + 0.14 * Math.sin(t * 2 * Math.PI * 0.35);
+        const breath = 0.86 + 0.14 * Math.sin(t * 2 * Math.PI * 0.35); // 慢呼吸包络，避免等幅死板
         let v = (0.18 + 0.62 * base + jitter) * breath;
         return Math.max(0, Math.min(1, v));
     }
@@ -1715,7 +1839,6 @@ _flushWordHold() {
             || (this.pendingSegment && this.pendingSegment.trim() !== ''));
     }
 
-    
     getRecentSpokenTexts(n = 3) {
         const arr = (this._spokenLog || [])
             .map((e) => (typeof e === 'string' ? e : e.text))
@@ -1729,7 +1852,7 @@ _flushWordHold() {
             .map((e) => (typeof e === 'string' ? { text: e, at: now } : e))
             .filter((e) => e && e.text && (now - (e.at || now)) <= maxAgeMs)
             .map((e) => e.text);
-        
+        // 把"正在播的这一句 / 整轮回复全文"也并进去由调用方决定，这里只给已说出口的段。
         return arr;
     }
 

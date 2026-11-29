@@ -5,12 +5,15 @@ body {
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
+
+    cursor: default;
 }
 
 #canvas {
     position: fixed;
     top: 0;
     left: 0;
+    cursor: default;
 
     width: 100vw;
     height: 100vh;

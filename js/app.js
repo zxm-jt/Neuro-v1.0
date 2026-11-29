@@ -541,7 +541,7 @@ try {
             const playing = !!(t.currentAudio && !t.currentAudio.paused && !t.currentAudio.ended);
             const speaking = !!(typeof t.isPlaying === 'function' && t.isPlaying());
             
-            const live = String(t._liveSubtitleText || '');
+            const live = String((t._liveRoundText || '') || (t._liveSubtitleText || ''));
             const interrupting = (typeof global.__neuroLastInterruptAt === 'number'
                 && (Date.now() - global.__neuroLastInterruptAt) < 1500);
             if (segToken === _lastTtsProg.segToken
@@ -555,7 +555,7 @@ try {
             _lastTtsProg.interrupting = interrupting;
             _ttsIpc.send('tts-progress', { seg, frac, playing, speaking, interrupting, segToken, live, ts: Date.now() });
         } catch (e) {   }
-    }, 120);
+    }, 70);
 } catch (e) {   }
 
 function waitForDependencies(timeoutMs = 120000) {

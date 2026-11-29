@@ -1,3 +1,4 @@
+"""Neuro 桌宠本地后端 —— 从零重写版"""
 import asyncio
 import io
 import json
@@ -42,7 +43,7 @@ CONFIG_FILE, _CONFIG_NOTE = _resolve_config()
 
 SR = 16000
 
-import secret_store
+import secret_store  # noqa: E402  (必须在 CONFIG_FILE 之后导入，同目录模块)
 
 
 def _load_cfg_dict():
@@ -57,7 +58,6 @@ _DEFAULT_USER_NAME = "user"
 
 
 def _user_name() -> str:
-
     try:
         cfg = _load_cfg_dict()
         name = (cfg.get("user") or {}).get("name") or ""
@@ -67,7 +67,6 @@ def _user_name() -> str:
 
 
 def _user_asked() -> bool:
-
     try:
         cfg = _load_cfg_dict()
         return bool((cfg.get("user") or {}).get("asked"))
@@ -76,7 +75,6 @@ def _user_asked() -> bool:
 
 
 def _set_user_name(name: str) -> bool:
-
     try:
         name = (name or "").strip()
         if not name:
@@ -95,7 +93,6 @@ def _set_user_name(name: str) -> bool:
 
 
 def _apply_user_name(text: str) -> str:
-
     if not text:
         return text
     name = _user_name()
@@ -106,6 +103,7 @@ def _apply_user_name(text: str) -> str:
     return text
 
 
+# 语音参数：环境变量 > config.json > 默认值
 def _cfg_asr_online():
 
     return (_load_cfg_dict().get("asr") or {}).get("online") or {}
@@ -128,6 +126,7 @@ VERBOSE = os.environ.get("NEURO_VERBOSE", "").strip().lower() in ("1", "true", "
 
 
 _DIAG_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs", "backend_diag.log")
+# 单个诊断日志上限；超了就滚成 backend_diag.log.1（只保留一代，不做无限增长）
 _DIAG_LOG_MAX = 8 * 1024 * 1024
 _diag_calls = 0
 
@@ -164,7 +163,7 @@ def dprint(*args, **kwargs):
         if VERBOSE:
             print(*args, **kwargs)
     except Exception:
-        pass
+        pass  # 诊断日志失败绝不能影响运行
 
 TTS_VOICE_EN = os.environ.get("NEURO_TTS_VOICE_EN", _cfg_tts("en_voice", "en-US-AvaMultilingualNeural"))
 TTS_PITCH = os.environ.get("NEURO_TTS_PITCH", _cfg_tts("pitch", "+32Hz"))
@@ -173,6 +172,7 @@ TTS_VOLUME = os.environ.get("NEURO_TTS_VOLUME", _cfg_tts("volume", "+40%"))
 
 
 def _tts_volume(v):
+
     import re as _re
     m = _re.search(r"[-+]?\d+", str(v if v is not None else ""))
     n = int(m.group(0)) if m else 0
@@ -181,6 +181,7 @@ def _tts_volume(v):
 
 
 def _make_comm(edge_tts, text, voice, pitch, rate, volume=None):
+
     vol = _tts_volume(volume if volume not in (None, "") else TTS_VOLUME)
     try:
         return edge_tts.Communicate(text, voice, pitch=pitch, rate=rate, volume=vol)
@@ -239,10 +240,61 @@ def _release_slot():
         pass
     with _LOCAL_SLOT_LOCK:
         _LOCAL_SLOT_BUSY = False
+# LLM 上下文纠错直连上游（默认 DeepSeek），不经过 agent_bridge，避免触发工具调用拖慢。
 _LLM_UPSTREAM = os.environ.get("NEURO_LLM_UPSTREAM", _cfg_llm("upstream_url", "https://api.deepseek.com/v1"))
 _LLM_KEY = os.environ.get("NEURO_LLM_KEY", _cfg_llm("api_key", ""))
 _LLM_MODEL = os.environ.get("NEURO_LLM_MODEL", _cfg_llm("model", "kimi-k2.7-code"))
 _LLM_FAST_MODEL = os.environ.get("NEURO_LLM_FAST_MODEL", _cfg_llm("fast_model", "")) or _LLM_MODEL
+
+try:
+    import brain_router as _brain
+except Exception as _e:
+    _brain = None
+    print(f"[backend] brain_router 不可用（快速任务全走云端）: {_e}", flush=True)
+
+
+def _fast_target():
+
+    if _brain is not None:
+        try:
+            return _brain.fast_target(_LLM_UPSTREAM, _LLM_KEY, _LLM_FAST_MODEL)
+        except Exception:
+            pass
+    return _LLM_UPSTREAM, _LLM_KEY, _LLM_FAST_MODEL, False
+
+
+def _fast_ready():
+
+    if _LLM_KEY:
+        return True
+    return bool(_brain is not None and _brain.alive())
+
+
+def _brain_prewarm():
+
+    if _brain is None:
+        return
+
+    def _run():
+        try:
+            if _brain.has_model((_brain.cfg().get("local") or {}).get("embed_model")):
+                _brain.embed(["warmup"])
+                dprint("[brain] 本地向量模型已预热", flush=True)
+        except Exception as e:
+            dprint(f"[brain] 向量预热跳过: {e}", flush=True)
+        try:
+            if _brain.has_model((_brain.cfg().get("local") or {}).get("fast_model")):
+                _brain.local_complete([{"role": "user", "content": "hi"}],
+                                      max_tokens=1,
+                                      model=(_brain.cfg().get("local") or {}).get("fast_model"))
+                dprint("[brain] 本地快速模型已预热", flush=True)
+        except Exception as e:
+            dprint(f"[brain] 快速模型预热跳过: {e}", flush=True)
+
+    try:
+        threading.Thread(target=_run, daemon=True, name="brain-prewarm").start()
+    except Exception:
+        pass
 
 
 _conv_history = []
@@ -356,6 +408,7 @@ def log_chat(kind, text):
         return
     try:
         ts = time.strftime("%H:%M:%S")
+        # 落盘前先净化：控制台和 chat_log.txt 都不留图形符号，避免它回流成下一轮示范。
         safe = _plain_text(text).replace("\r", " ").replace("\n", " ")
         who = {"原话(ASR)": "user", "修正为": "user", "她说": "neuro",
                "她说(识图)": "neuro", "意图判定": "系统"}.get(kind)
@@ -371,15 +424,11 @@ def log_chat(kind, text):
         with open(_CHAT_LOG, "r", encoding="utf-8", errors="ignore") as f:
             _lines = f.readlines()
         if len(_lines) > MAX_CHAT_LOG_LINES:
-            # 【2026-11-22 修 · 聊天房整屏清空】会话标记是文件的【第 1 行】，
-            # 而旧写法保留【最后 60 行】—— 一旦超过 60 行，标记必然被挤掉。
-            # 前端 buildRoomChat 找不到标记就返回空数组 → 整屏对话消失。
-            # 改成：永远保留首行标记 + 末尾 (MAX-1) 行对话。
             _keep = list(_lines[:1]) + list(_lines[-(MAX_CHAT_LOG_LINES - 1):])
             with open(_CHAT_LOG, "w", encoding="utf-8") as f:
                 f.writelines(_keep)
     except Exception:
-        pass
+        pass  # 日志失败绝不能影响对话
 
 
 from contextlib import asynccontextmanager
@@ -487,9 +536,21 @@ def _bridge_stop():
 async def _lifespan(_app: FastAPI):
     _startup_prewarm()
     try:
+        _brain_prewarm()
+    except Exception as _e:
+        dprint(f"[brain] 预热异常（不影响云端链路）: {_e}", flush=True)
+    try:
         _bridge_start()
     except Exception as _e:
         dprint(f"[bridge] 启动异常（回落到旧行为）: {_e}", flush=True)
+    try:
+        import retina as _retina
+        if _retina.start():
+            dprint("[retina] 已启动（屏幕 → 6006 感光细胞）", flush=True)
+        else:
+            dprint("[retina] 未启用（config.retina.enabled=false）", flush=True)
+    except Exception as _e:
+        dprint(f"[retina] 启动失败（视觉通路回落到亮度标量）: {_e}", flush=True)
     try:
         mark_session_start()
     except Exception:
@@ -685,6 +746,7 @@ def _warm_whisper_decode(model, lang):
                 condition_on_previous_text=False)
             for _s in segs:
                 pass
+            # 第二遍：VAD 关 —— 走完整解码器路径
             segs, _info = model.transcribe(
                 silence, beam_size=1, language=lang, vad_filter=False,
                 condition_on_previous_text=False)
@@ -842,6 +904,51 @@ def _looks_like_hallucination(text, no_speech_prob=None,
         return True, f"单字符轰炸('{nonspace[:12]}')"
 
     return False, ""
+
+
+def _asr_audio_noise_gate(pcm_f32, tag="asr"):
+
+    try:
+        import numpy as _np
+        x = _np.asarray(pcm_f32, dtype=_np.float32).reshape(-1)
+        if not x.size:
+            return True
+        rms = float(_np.sqrt(_np.mean(x * x)))
+        if rms < 0.0056:
+            dprint(f"[{tag}] [噪声闸] 整段能量过低 rms={rms:.5f} (< -45dBFS) → 丢弃", flush=True)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+_REAL_ACK_WORDS = frozenset({
+    "嗯", "嗯嗯", "啊", "啊啊", "哦", "噢", "呃", "唔", "好", "对", "是", "是的",
+    "oh", "ah", "uh", "um", "hmm", "hm", "mm", "mhm", "eh", "er",
+    "ok", "okay", "yeah", "yep", "yup", "right", "sure", "wow",
+})
+
+
+def _asr_text_noise_gate(text, tag="asr", dur_s=None, rms=None):
+
+    try:
+        drop, why = _looks_like_hallucination(text)
+    except Exception as e:
+        dprint(f"[{tag}] [噪声闸] 判定异常（放行）: {e}", flush=True)
+        return False
+    if not drop:
+        return False
+    try:
+        norm = _norm_asr_text(text)
+        if (norm in _REAL_ACK_WORDS and dur_s is not None and dur_s <= 1.8
+                and (rms is None or rms >= 0.012)):
+            dprint(f"[{tag}] [噪声闸] 短语气词按真人放行 \"{text}\""
+                   f"（dur={dur_s:.2f}s rms={(rms if rms is not None else -1):.4f}）", flush=True)
+            return False
+    except Exception:
+        pass
+    dprint(f"[{tag}] [噪声闸] 丢弃幻觉文本 \"{str(text)[:40]}\"（{why}）", flush=True)
+    return True
 
 
 _CONTRACTION_FIXES = [
@@ -1049,7 +1156,7 @@ def _run_asr_corrector(text):
         if out != raw:
             dprint(f"[ASR纠错] \"{raw[:40]}\" → \"{out[:40]}\"（{res.get('reason','')}）", flush=True)
         return out
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         dprint(f"[ASR纠错] 异常回落原文: {e}", flush=True)
         return raw
 
@@ -1074,6 +1181,7 @@ def _worth_correcting(raw_text):
     if not t:
         return False
     words = t.split()
+    # 太短的句子没有同音歧义空间（打过去100% 原样返回，纯浪费）
     if len(words) < _CORRECT_MIN_WORDS:
         return False
     if _CORRECT_TRIVIAL_RE.match(t):
@@ -1094,14 +1202,15 @@ def _llm_translate_to_english(text, timeout=12.0):
     src = str(text or "").strip()
     if not src or not _has_cjk(src):
         return None
-    if not _LLM_KEY:
+    if not _fast_ready():
         return None
-    _ok, _why = _upstream_slot(timeout=8.0)
+    _f_url, _f_key, _f_model, _f_local = _fast_target()
+    _ok, _why = (True, "local") if _f_local else _upstream_slot(timeout=8.0)
     if not _ok:
         dprint(f"[ASR] 翻译跳过（{_why}），用原文", flush=True)
         return None
     body = {
-        "model": _LLM_FAST_MODEL,
+        "model": _f_model,
         "messages": [
             {"role": "system", "content":
                 "You are a translation engine. Translate the user's Chinese (or Japanese/Korean) "
@@ -1118,9 +1227,9 @@ def _llm_translate_to_english(text, timeout=12.0):
     _slot_ok = True
     try:
         req = urllib.request.Request(
-            _LLM_UPSTREAM.rstrip("/") + "/chat/completions",
+            _f_url.rstrip("/") + "/chat/completions",
             data=json.dumps(body).encode("utf-8"),
-            headers={"Authorization": f"Bearer {_LLM_KEY}",
+            headers={"Authorization": f"Bearer {_f_key}",
                      "Content-Type": "application/json"},
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -1136,7 +1245,7 @@ def _llm_translate_to_english(text, timeout=12.0):
         dprint(f"[ASR] 翻译失败（用原文）: {e}", flush=True)
         return None
     finally:
-        if _slot_ok:
+        if _slot_ok and not _f_local:
             try:
                 import agent_bridge as ab
                 ab._paced_release()
@@ -1147,16 +1256,17 @@ def _llm_translate_to_english(text, timeout=12.0):
 def _llm_correct(raw_text):
 
     global _conv_history, _conv_history_lock
-    if not ASR_LLM_CORRECT or not _LLM_KEY:
+    if not ASR_LLM_CORRECT or not _fast_ready():
         return raw_text
     if not _worth_correcting(raw_text):
         return raw_text
+    # 拿最近几轮作为上下文（线程安全拷贝）
     if _conv_history_lock is None:
         _conv_history_lock = threading.Lock()
     with _conv_history_lock:
         ctx = list(_conv_history[-6:])
     if not ctx:
-        return raw_text
+        return raw_text   # 没有上下文就不动，避免瞎猜
     ctx = ctx[-3:]
 
     sys_prompt = (
@@ -1176,8 +1286,9 @@ def _llm_correct(raw_text):
         f"Recent conversation:\n{ctx_lines}\n\n"
         f"Raw transcript to fix:\n{raw_text}\n\nCorrected transcript:"
     )
+    _f_url, _f_key, _f_model, _f_local = _fast_target()
     body = {
-        "model": _LLM_FAST_MODEL,
+        "model": _f_model,
         "messages": [
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": user_msg},
@@ -1185,20 +1296,21 @@ def _llm_correct(raw_text):
         "max_tokens": max(2000, int(len(raw_text.split()) * 3) + 32),
         "stream": False,
     }
-    _ok, _why = _upstream_slot(timeout=12.0)
+    _ok, _why = (True, "local") if _f_local else _upstream_slot(timeout=12.0)
     if not _ok:
         dprint(f"[ASR] 纠错跳过（{_why}），用原文", flush=True)
         return raw_text
     _slot_ok = True
     try:
         req = urllib.request.Request(
-            _LLM_UPSTREAM.rstrip("/") + "/chat/completions",
+            _f_url.rstrip("/") + "/chat/completions",
             data=json.dumps(body).encode("utf-8"),
             headers={
-                "Authorization": f"Bearer {_LLM_KEY}",
+                "Authorization": f"Bearer {_f_key}",
                 "Content-Type": "application/json",
             },
         )
+        # Kimi 推理链比 DeepSeek 长，4s 会超时；放宽到 12s 并在超时时重试一次。
         last_err = None
         for attempt in range(2):
             try:
@@ -1222,7 +1334,7 @@ def _llm_correct(raw_text):
         dprint(f"[ASR] 上下文纠错失败(用原文): {e}", flush=True)
         return raw_text
     finally:
-        if _slot_ok:
+        if _slot_ok and not _f_local:
             try:
                 import agent_bridge as ab
                 ab._paced_release()
@@ -1294,6 +1406,9 @@ def asr(pcm_f32):
         dprint("[ASR] 未启用，跳过识别", flush=True)
         return (None, None)
 
+    if _asr_audio_noise_gate(pcm_f32, "upload_audio"):
+        return (None, None)
+
     provider = (cfg.get("provider") or "local").lower()
     if provider == "local":
         engine = (cfg.get("engine") or "sensevoice").lower()
@@ -1302,6 +1417,16 @@ def asr(pcm_f32):
         else:
             raw = _asr_local_whisper(pcm_f32, cfg)
         if not raw:
+            return (None, None)
+        try:
+            import numpy as _np2
+            _x2 = _np2.asarray(pcm_f32, dtype=_np2.float32).reshape(-1)
+            _dur2 = float(_x2.size) / 16000.0 if _x2.size else 0.0
+            _rms2 = float(_np2.sqrt(_np2.mean(_x2 * _x2))) if _x2.size else 0.0
+        except Exception:
+            _dur2, _rms2 = None, None
+        if _asr_text_noise_gate(raw, "upload_audio", dur_s=_dur2, rms=_rms2):
+            dprint("[upload_audio] 原始识别被丢弃，不再落盘/纠错", flush=True)
             return (None, None)
         final = _run_asr_corrector(raw)
         if final and final != raw:
@@ -1329,6 +1454,7 @@ def asr(pcm_f32):
         return (None, None)
 
     wav = to_wav_bytes(pcm_f32)
+    # 构造 multipart/form-data（与 OpenAI 兼容的 audio/transcriptions 接口）
     boundary = "----NeuroASRBoundary"
     body = b""
     body += f"--{boundary}\r\n".encode()
@@ -1514,6 +1640,7 @@ async def asr_stream(websocket: WebSocket):
         try:
             cfg = _cfg_asr_online() or {"model": "small", "language": "en"}
 
+            _rms = None
             try:
                 import numpy as _np
                 _x = _np.asarray(audio, dtype=_np.float32).reshape(-1)
@@ -1530,13 +1657,11 @@ async def asr_stream(websocket: WebSocket):
             if not text:
                 return
             try:
-                _drop, _why = _looks_like_hallucination(text)
-                if _drop:
-                    dprint(f"[stream:{session.sid}] [噪声闸] 丢弃幻觉文本 "
-                           f"\"{str(text)[:40]}\"（{_why}）", flush=True)
-                    return
-            except Exception as e:
-                dprint(f"[stream:{session.sid}] [噪声闸] 判定异常（放行）: {e}", flush=True)
+                _dur = (len(audio) / 16000.0) if audio is not None else None
+            except Exception:
+                _dur = None
+            if _asr_text_noise_gate(text, f"stream:{session.sid}", dur_s=_dur, rms=_rms):
+                return
             try:
                 _isEcho, _why = _looks_like_echo(text)
                 if _isEcho:
@@ -1725,7 +1850,7 @@ async def upload_audio(file: UploadFile = File(...)):
 
 
 _tts_warm_at = 0.0
-_TTS_WARM_INTERVAL = 300.0
+_TTS_WARM_INTERVAL = 300.0   # 预热有效期（秒）；超过则重新预热，防止连接被服务端回收
 
 
 async def _warmup_edge_tts(force=False):
@@ -2127,7 +2252,7 @@ def _sentence_complete(text):
     text = (text or "").strip()
     if not text:
         return True
-    if not _LLM_KEY:
+    if not _fast_ready():
         return True
 
     if len(text) <= 2:
@@ -2138,8 +2263,9 @@ def _sentence_complete(text):
         dprint("[sentence/complete] 上游限流中，跳过语义判断（直接当说完）", flush=True)
         return True
 
+    _f_url, _f_key, _f_model, _f_local = _fast_target()
     body = {
-        "model": _LLM_FAST_MODEL,
+        "model": _f_model,
         "messages": [
             {"role": "system", "content": _COMPLETE_SYSTEM},
             {"role": "user", "content": f"Spoken text: {text}"},
@@ -2147,7 +2273,7 @@ def _sentence_complete(text):
         "max_tokens": 2000,
         "stream": False,
     }
-    _s_ok, _s_why = _upstream_slot(timeout=3.0)
+    _s_ok, _s_why = (True, "local") if _f_local else _upstream_slot(timeout=3.0)
     if not _s_ok:
         dprint(f"[sentence/complete] 拿不到上游名额（{_s_why}），直接当说完", flush=True)
         return True
@@ -2156,10 +2282,10 @@ def _sentence_complete(text):
         for attempt in range(1):
             try:
                 req = urllib.request.Request(
-                    _LLM_UPSTREAM.rstrip("/") + "/chat/completions",
+                    _f_url.rstrip("/") + "/chat/completions",
                     data=json.dumps(body).encode("utf-8"),
                     headers={
-                        "Authorization": f"Bearer {_LLM_KEY}",
+                        "Authorization": f"Bearer {_f_key}",
                         "Content-Type": "application/json",
                     },
                 )
@@ -2183,11 +2309,12 @@ def _sentence_complete(text):
         dprint(f"[sentence/complete] 判断失败(降级为已说完): {e}", flush=True)
         return True
     finally:
-        try:
-            import agent_bridge as ab
-            ab._paced_release()
-        except Exception:
-            _release_slot()
+        if not _f_local:      # 本地路径没占名额，就别去释放（否则闸门计数会被白白减掉）
+            try:
+                import agent_bridge as ab
+                ab._paced_release()
+            except Exception:
+                _release_slot()
 
 
 @app.post("/v6/complete")
@@ -2308,13 +2435,11 @@ _STREAM_METRICS = {
 
 @app.get("/v1/user/name")
 async def user_name_get():
-
     return {"name": _user_name(), "asked": _user_asked()}
 
 
 @app.post("/v1/user/name")
 async def user_name_set(req: dict | None = None):
-
     name = ""
     if isinstance(req, dict):
         name = str(req.get("name") or "")
@@ -2375,7 +2500,7 @@ def _get_vision_manager():
             )
         except Exception as e:
             dprint(f"[vision] 管理器加载失败: {e}", flush=True)
-            _VISION_MANAGER = False
+            _VISION_MANAGER = False     # 记住失败，不再重试
     return _VISION_MANAGER or None
 
 
@@ -2409,10 +2534,10 @@ _VISION_LAST_SPEAK_TS = 0.0
 
 
 _IDLE_LAST_USER_TS = 0.0
-_IDLE_LAST_SPEAK_TS = 0.0
+_IDLE_LAST_SPEAK_TS = 0.0         # 上一次"无聊搭话"时间（避免重复骚扰）
 _IDLE_LAST_SPEAK_TEXT = ""
-_IDLE_PROCESS_START_TS = time.time()
-_IDLE_COLD_SPOKE = False
+_IDLE_PROCESS_START_TS = time.time()   # 冷启动计时基准（进程起来那一刻）
+_IDLE_COLD_SPOKE = False               # 冷启动搭话每进程只允许一次
 
 
 def _mark_user_interact():
@@ -2616,6 +2741,7 @@ async def _idle_worker():
     while True:
         try:
             await asyncio.sleep(5.0)
+            # 【唯一裁决者】空闲搭话也走 arbiter（cognition 闸 + 脑的 speak 驱动）
             try:
                 import arbiter as _arb
                 _vd = _arb.decide("idle", text="", source="idle")
@@ -3037,6 +3163,7 @@ async def vision_frames(websocket: WebSocket):
 
     frames = 0
     last_report = 0.0
+    # 运行中补填 API Key 后的 start() 重试节流（见下方帧循环里的说明）。
     _vision_start_retry_at = 0.0
     try:
         while True:
@@ -3144,7 +3271,6 @@ async def memory_context():
 
 @app.post("/v1/memory/recall")
 async def memory_recall(request: Request):
-
     try:
         body = await request.json()
     except Exception:
@@ -3157,7 +3283,6 @@ async def memory_recall(request: Request):
         force = bool(memory_system.is_force_recall(text))
         ctx = await run_in_threadpool(memory_system.recall_context, text, force)
         n = int(ctx.count("\n- ")) if ctx else 0
-        dprint(f"[memory] 检索{'（强制）' if force else ''}: 命中 {n} 条 | q={text[:40]}", flush=True)
         return {"status": "success", "context": ctx or "", "hits": n, "force": force}
     except Exception as e:
         return {"status": "error", "message": str(e), "context": ""}
@@ -3201,6 +3326,7 @@ def _log_reply(messages, final):
 
 @app.post("/v1/translate")
 async def v1_translate(request: Request):
+    """返回: { ok: true, text: 译文 } 或 { ok: false, error: "..." }"""
     try:
         body = await request.json()
     except Exception:
@@ -3210,6 +3336,7 @@ async def v1_translate(request: Request):
         return {"ok": False, "error": "没有要翻译的文字"}
     target = str((body or {}).get("target") or "").strip().lower()
     if target not in ("zh", "en"):
+        # 自动判断：含中文 → 译成英文；否则译成中文
         target = "en" if any('\u4e00' <= ch <= '\u9fff' for ch in text) else "zh"
     if len(text) > 4000:
         text = text[:4000]
@@ -3246,6 +3373,66 @@ async def v1_translate(request: Request):
     except Exception as e:
         dprint(f"[translate] 翻译失败: {e}", flush=True)
         return {"ok": False, "error": "翻译失败"}
+
+
+@app.post("/v1/condense")
+async def v1_condense(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    text = str((body or {}).get("text") or "").strip()
+    hint = str((body or {}).get("hint") or "").strip()
+    if not text:
+        return {"ok": False, "error": "没有要压缩的内容"}
+    if len(text) > 4000:
+        text = text[:4000]
+    if len(hint) > 300:
+        hint = hint[:300]
+
+    try:
+        import agent_bridge as ab
+        cfg = ab.load_cfg()
+        fcfg = json.loads(json.dumps(cfg or {}))
+        fcfg.setdefault("llm", {})
+        fcfg["llm"]["model"] = (fcfg["llm"].get("fast_model")
+                                or fcfg["llm"].get("model") or "deepseek-flash")
+        sysp = (
+            "You are condensing a spoken reply that was written but held back before "
+            "it could be said out loud. Rewrite it as at most TWO short spoken "
+            "sentences - each under 18 English words or 30 Chinese characters. "
+            "Keep only what the listener still needs to act on. If there are more "
+            "than two points, keep the two most important and drop the rest. "
+            "Keep the same first-person viewpoint and tone. Drop preamble, restating, "
+            "repetition, hedging and filler. Never mention that anything was held back, "
+            "summarized, interrupted or delayed. No lists, no markdown, no stage "
+            "directions, no quotation marks. Output only the sentence(s)."
+            + (" If the listener said something, answer it naturally inside the same "
+               "1-2 sentences, and do not quote their words back."
+               if hint else "")
+        )
+        user_txt = text if not hint else f'The listener just said: "{hint}"\n\nMy reply was:\n{text}'
+        msgs = [
+            {"role": "system", "content": sysp},
+            {"role": "user", "content": user_txt},
+        ]
+        resp = ab._open_upstream(fcfg, msgs, False, retries=1, max_tokens_override=160)
+        if resp is None:
+            return {"ok": False, "error": "压缩服务暂时不可用"}
+        with resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        out = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        out = out.strip()
+        out = re.sub(r"^\s*(summary|condensed|rewrite|回答|总结)\s*[:：]\s*", "", out, flags=re.I)
+        if len(out) >= 2 and out[0] == out[-1] and out[0] in "\"'“”‘’":
+            out = out[1:-1].strip()
+        out = re.sub(r"\s*\n+\s*", " ", out).strip()
+        if not out:
+            return {"ok": False, "error": "压缩结果为空"}
+        return {"ok": True, "text": out, "in_len": len(text), "out_len": len(out)}
+    except Exception as e:
+        dprint(f"[condense] 压缩失败: {e}", flush=True)
+        return {"ok": False, "error": "压缩失败"}
 
 
 @app.post("/v2/chat/completions")
@@ -3562,44 +3749,37 @@ def _record_conv_history(messages, final):
             _conv_history.pop(0)
 
 
-from contextlib import asynccontextmanager as _asynccontextmanager
-from fastapi.responses import JSONResponse as _JSONResponse
-
 if __name__ == "__main__":
     import asyncio as _asyncio
-    import socket as _socket
-    import sys as _sys
 
     import uvicorn
-
-    def _port_taken(port: int = 6006) -> bool:
-
-        s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
-        s.settimeout(0.4)
-        try:
-            s.connect(("127.0.0.1", port))
-            return True
-        except Exception:
-            return False
-        finally:
-            try: s.close()
-            except Exception: pass
-
-    if _port_taken():
-        dprint("[backend] 6006 已被占用（另有后端在跑），本进程退出 code=3", flush=True)
-        _sys.exit(3)
 
     dprint("[backend] 启动 127.0.0.1:6006 ...")
     dprint(_CONFIG_NOTE)
     dprint(f"[backend] TTS 声线={TTS_VOICE_EN} 音调={TTS_PITCH} 语速={TTS_RATE}")
 
+    _port_probe = None
+    try:
+        import socket as _socket
+        _port_probe = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+        _port_probe.settimeout(0.4)
+        _port_probe.connect(("127.0.0.1", 6006))
+        dprint("[backend] 6006 已被占用（另有后端在跑），本进程退出 code=3", flush=True)
+        _port_probe.close()
+        import sys as _sys
+        _sys.exit(3)
+    except ConnectionRefusedError:
+        if _port_probe:
+            try: _port_probe.close()
+            except Exception: pass
+    except Exception:
+        if _port_probe:
+            try: _port_probe.close()
+            except Exception: pass
+
     try:
         _asyncio.run(_warmup_edge_tts(force=True))
     except Exception:
         pass
-
-    if _port_taken():
-        dprint("[backend] 预热期间 6006 被另一个后端抢占，本进程退出 code=3", flush=True)
-        _sys.exit(3)
 
     uvicorn.run(app, host="127.0.0.1", port=6006, log_level="warning")

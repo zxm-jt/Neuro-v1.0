@@ -5,9 +5,27 @@ let _lastCpu = null
 
 let _slowCache = null
 let _slowCacheTime = 0
-const SLOW_INTERVAL = 10000
+const SLOW_INTERVAL = 30000   // 10s → 30s：磁盘/GPU/温度/进程都是慢变量，
 
+const _itemCache = {
+    disk:  { v: null, t: 0, ttl: 60000 },
+    gpu:   { v: null, t: 0, ttl: 120000 },
+    temp:  { v: null, t: 0, ttl: 300000 },
+    procs: { v: null, t: 0, ttl: 15000 },
+}
+async function _cachedItem(key, fn) {
+    const c = _itemCache[key]
+    const now = Date.now()
+    if (c.t && now - c.t < c.ttl) return c.v
+    let v = null
+    try { v = await fn() } catch (e) { v = null }
+    c.t = now
+    // 失败也记时间：ttl 内不再重试（否则温度这种永远采不到的项会一直重跑）
+    if (v !== null && v !== undefined) c.v = v
+    return c.v
+}
 
+// CPU 历史（给前端画曲线用，主进程存最近 N 个点，直接塞 payload）
 const _cpuHistory = []
 const _memHistory = []
 const _netHistory = []
@@ -27,8 +45,8 @@ function _execPowershell(script, timeout = 4000) {
     })
 }
 
-function _ps(user, timeout = 4000) {
-    return _execPowershell(`powershell.exe -NoProfile -Command "${user}"`, timeout)
+function _ps(cmd, timeout = 4000) {
+    return _execPowershell(`powershell.exe -NoProfile -Command "${cmd}"`, timeout)
 }
 
 function _sampleCpu() {
@@ -82,11 +100,11 @@ let _netCounters = null
 let _netRate = { rx: 0, tx: 0 }
 
 async function _readNetCounters() {
-    const user =
+    const cmd =
         "$a = Get-NetAdapterStatistics | Measure-Object -Property ReceivedBytes,SentBytes -Sum; " +
         "if ($a.Count -ge 2) { '{0},{1}' -f [int64]$a[0].Sum, [int64]$a[1].Sum } else { '0,0' }"
     for (let attempt = 0; attempt < 2; attempt++) {
-        const out = await _ps(user, 6000)
+        const out = await _ps(cmd, 6000)
         const m = /(\d+)\s*,\s*(\d+)/.exec(String(out || ''))
         if (m) return { rx: Number(m[1]), tx: Number(m[2]), at: Date.now() }
         if (attempt === 0) await new Promise((r) => setTimeout(r, 300))
@@ -119,10 +137,10 @@ async function getSlow() {
     const now = Date.now()
     if (_slowCache && now - _slowCacheTime < SLOW_INTERVAL) return _slowCache
     const [disk, gpu, temp, procs] = await Promise.all([
-        _getDisk(),
-        _getGpu(),
-        _getTemp(),
-        _getTopProcesses()
+        _cachedItem('disk', _getDisk),
+        _cachedItem('gpu', _getGpu),
+        _cachedItem('temp', _getTemp),
+        _cachedItem('procs', _getTopProcesses)
     ])
     try { await _refreshNetRate() } catch (e) {   }
     _slowCache = { disk, gpu, temp, procs }
@@ -152,7 +170,7 @@ async function _getDisk() {
 }
 
 async function _getGpu() {
-    
+    // 优先 nvidia-smi（N 卡有准确占用），否则 wmic 拿型号
     const nv = await _execPowershell(
         'nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits', 3000)
     if (nv && nv.trim()) {
@@ -175,7 +193,7 @@ async function _getGpu() {
 }
 
 async function _getTemp() {
-    
+    // 大多数台式机主板不暴露 ACPI 温度，这里只尝试，失败返回 null
     const out = await _ps(
         "(Get-CimInstance MSAcpi_ThermalZoneTemperature -Namespace root/wmi -ErrorAction SilentlyContinue | " +
         "Select-Object -First 1 CurrentTemperature).CurrentTemperature", 3000)

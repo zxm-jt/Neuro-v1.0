@@ -2,6 +2,7 @@ import json
 import math
 import os
 import re
+import time
 import datetime
 import urllib.request
 from collections import Counter
@@ -35,9 +36,10 @@ MEMORIES_FILE = "memories.json"
 LEGACY_FILE = "memory_store.json"
 LAST_FORGET_FILE = "memory_last_forget.txt"
 
+# ===== 默认参数（config.json 的 memory 段可覆盖）=====
 DEFAULT_HALF_LIFE_DAYS = 3.0
 DEFAULT_FORGET_SCORE = 1.0
-MAX_FRAGMENTS = 48
+MAX_FRAGMENTS = 48               # 片段总容量上限（人记不住几百条琐事）
 MAX_PER_SESSION = 2
 MAX_FRAGMENT_CHARS = 160
 
@@ -58,7 +60,7 @@ def trim_fragment(text, cap=None):
     return head.rstrip(" ,;:-") + "…"
 KEEP_MIN_IMPORTANCE = 8
 
-DEFAULT_RETRIEVAL_THRESHOLD = 0.38
+DEFAULT_RETRIEVAL_THRESHOLD = 0.38   # 普通轮（语义）：combined 必须过线才注入
 DEFAULT_FORCE_THRESHOLD = 0.30
 DEFAULT_RETRIEVAL_THRESHOLD_TFIDF = 0.12
 DEFAULT_FORCE_THRESHOLD_TFIDF = 0.05
@@ -100,10 +102,17 @@ def _embed_enabled():
         return False
 
 
+_EMBED_FAIL_UNTIL = 0.0
+_EMBED_COOL_S = 60.0
+
+
 def _embed_batch(texts):
 
     if not texts:
         return []
+    global _EMBED_FAIL_UNTIL
+    if _EMBED_FAIL_UNTIL and time.time() < _EMBED_FAIL_UNTIL:
+        return None
     cfg = _cfg_memory().get("embeddings") or {}
     full = _load_full_cfg()
     llm = full.get("llm") or {}
@@ -138,12 +147,18 @@ def _embed_batch(texts):
             j = json.loads(resp.read().decode("utf-8"))
         data = j.get("data") or []
         if not data:
+            _EMBED_FAIL_UNTIL = time.time() + _EMBED_COOL_S
             return None
         data.sort(key=lambda d: d.get("index", 0))
         vecs = [d.get("embedding") for d in data]
-        return vecs if all(isinstance(v, list) and v for v in vecs) else None
+        if not all(isinstance(v, list) and v for v in vecs):
+            _EMBED_FAIL_UNTIL = time.time() + _EMBED_COOL_S
+            return None
+        _EMBED_FAIL_UNTIL = 0.0
+        return vecs
     except Exception as e:
-        print(f"[memory] embedding 调用失败（降级 TF-IDF）: {e}", flush=True)
+        _EMBED_FAIL_UNTIL = time.time() + _EMBED_COOL_S
+        print(f"[memory] embedding 调用失败（{_EMBED_COOL_S:.0f}s 内降级 TF-IDF）: {e}", flush=True)
         return None
 
 
@@ -151,7 +166,12 @@ def _ensure_embeddings(frags):
 
     if not _embed_enabled() or not frags:
         return
-    need = [f for f in frags if not (isinstance(f.get("vec"), list) and f["vec"])]
+    _dim = int((_cfg_memory().get("embeddings") or {}).get("dim") or 0)
+
+    def _ok_vec(v):
+        return isinstance(v, list) and v and (not _dim or len(v) == _dim)
+
+    need = [f for f in frags if not _ok_vec(f.get("vec"))]
     if not need:
         return
     texts = [(str(f.get("text", "")) + " " + " ".join(f.get("tags", []))) for f in need]
@@ -167,12 +187,14 @@ def _ensure_embeddings(frags):
 def _cosine_lists(a, b):
     if not a or not b:
         return 0.0
+    # 维度不同的向量不可能算余弦：直接判 0（换模型后的旧向量走这条路，不再污染排序）
+    if len(a) != len(b):
+        return 0.0
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(x * x for x in b))
     if na == 0 or nb == 0:
         return 0.0
-    n = min(len(a), len(b))
-    return sum(a[i] * b[i] for i in range(n)) / (na * nb)
+    return sum(a[i] * b[i] for i in range(len(a))) / (na * nb)
 
 
 _migrated = False
@@ -189,6 +211,7 @@ def _ensure_store():
             return
         legacy = _path(LEGACY_FILE)
         if not os.path.isfile(legacy):
+            # 全新安装：写一个空 resident（带规则），避免之后每次都判“无文件”
             _save_resident({"facts": [], "rules": list(RESIDENT_RULES)})
             _save_memories([])
             return
@@ -336,12 +359,14 @@ def add_fragment(text, tags=None, importance=5, ts=None, mood=None):
             _save_memories(frags)
             return True
     frags.append(_new_fragment(text, tags, importance, ts, mood))
+    # 条数上限保护
     if len(frags) > MAX_FRAGMENTS:
         frags = _prune_to_limit(frags)
     _save_memories(frags)
     return True
 
 
+# 兼容旧调用：session_end 之前用 add(summary, importance)
 def add(summary, importance=5, ts=None):
     return add_fragment(summary, None, importance, ts)
 
@@ -385,6 +410,7 @@ def _frag_vector(frag):
 def _cosine(a, b):
     if not a or not b:
         return 0.0
+    # 只迭代较短的那个（加速），但分母要用【完整】范数，不能只用命中分量
     if len(a) > len(b):
         a, b = b, a
     dot = 0.0
@@ -547,8 +573,7 @@ def retrieve(user_text, force=False):
             continue
         age = _age_days(f.get("ts"))
         rec = _recency_weight(age, half_life)
-        gate_base = sim if (use_semantic and uvec and fvec) else combined
-        gated = gate_base * (0.55 + 0.45 * rec)
+        gated = combined * (0.55 + 0.45 * rec)
         final = combined * (0.25 + 0.75 * rec) + 0.02 * int(f.get("hits", 0)) * rec
         if force:
             salience = int(f.get("importance", 5)) * rec
@@ -736,6 +761,7 @@ def _summary_call_with_deadline(body, api_url, api_key, deadline_s=20.0):
             print(f"[memory] 总结请求失败（改走原文兜底）: {e}", flush=True)
             return None
     finally:
+        # wait=False：超时后不等在飞线程，避免把调用方再拖住一个网络往返。
         ex.shutdown(wait=False, cancel_futures=True)
 
 
@@ -807,6 +833,7 @@ def summarize_dialogue(messages):
                 tags = [tags]
             tags = [str(t).strip() for t in tags if str(t).strip()][:4] or ["theme:misc"]
             mood = str(it.get("mood") or "").strip()
+            # 只收闭环情绪词，避免 LLM 塞进来一句完整的话当 mood
             _valid_moods = {"happy", "excited", "shy", "sad", "curious", "surprised",
                             "worried", "concerned", "playful", "bored", "neutral"}
             if mood.lower() not in _valid_moods:

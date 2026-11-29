@@ -20,6 +20,7 @@ try:
 except Exception:
     secret_store = None
 
+# 允许操作的根目录（防止误伤系统）。改成你自己的路径。
 ALLOWED_ROOTS = [
     "D:/",
     "C:/",
@@ -37,6 +38,7 @@ DESKTOP_OPS = {
     "mouse_move", "mouse_click", "mouse_double_click", "mouse_scroll",
     "key_press", "type_text", "get_cursor_pos",
 }
+# 破坏性组合键：前端主进程执行前会弹原生确认框。
 DESKTOP_CONFIRM_COMBOS = {"alt+f4", "shift+delete"}
 
 CPP_BEGIN = "[[CPP_BEGIN]]"
@@ -701,6 +703,7 @@ def op_launch_app(name):
         names = sorted(set(LAUNCH_APPS.values())) if False else sorted(set(LAUNCH_APPS))
         return {"ok": False,
                 "msg": f"不在可启动应用列表里：{name}（可用：{'、'.join(names)}）"}
+    # UWP / 协议 URI（如 microsoft.windows.camera:）不是文件路径，交给 ShellExecute
     if exe.endswith(":") or exe.startswith(("ms-", "shell:")):
         os.startfile(exe)
         return {"ok": True, "msg": f"已启动 {name}"}
@@ -738,7 +741,7 @@ def _children_sizes(path, max_depth=10, budget_s=12.0):
                             if _depth < max_depth:
                                 _stack.append((_e.path, _top, _depth + 1))
                             else:
-                                _info["skipped_depth"] += 1
+                                _info["skipped_depth"] += 1     # 深度上限 = 还有内容没统计到
                         elif _e.is_file(follow_symlinks=False):
                             _out[_top] = _out.get(_top, 0) + _e.stat().st_size
                     except (OSError, PermissionError):
@@ -785,6 +788,7 @@ def op_list_dir(path, limit=80, sort="name"):
     if not os.path.isdir(path):
         return {"ok": False, "msg": f"{path} 不是文件夹"}
     names = os.listdir(path)
+    # 先按名字排一遍，保证同 key 时顺序稳定（不然每次结果都不一样）
     names.sort(key=str.lower)
 
     if sort == "size":
@@ -1045,7 +1049,7 @@ def op_open_url(url):
     return {"ok": True, "msg": f"已打开网址 {url}"}
 
 
-_RECYCLE_OK = None
+_RECYCLE_OK = None          # None=还没检测, True=可用, False=不可用
 _RECIPE_PROBE = "ZZ_recycle_probe.txt"
 
 
@@ -1064,7 +1068,7 @@ def _bin_entries(drive, head=12):
         try:
             names = [f for f in os.listdir(sub) if f.startswith("$I")]
         except Exception:
-            continue
+            continue          # S-1-5-18 之类的系统目录没权限，跳过
         for f in sorted(names)[-head:]:
             fp = os.path.join(sub, f)
             try:
@@ -1225,7 +1229,7 @@ _ALLOWED_OPS = sorted(set(OPS.keys()) | set(DESKTOP_OPS))
 _BARE_OP_ALT = "(?:" + "|".join(re.escape(o) for o in _ALLOWED_OPS) + ")"
 _BARE_TOOL_RE = re.compile(r"(?<![\w.])(" + _BARE_OP_ALT + r")\s*(\{.*?\})", re.S | re.I)
 _BARE_TOOL_MARKER_RE = re.compile(r"(?<![\w.])" + _BARE_OP_ALT + r"\s*\{", re.I)
-_SPEAKER_RE = re.compile(r"^\s*(neuro|user)\s*[:：]\s*", re.I)
+_SPEAKER_RE = re.compile(r"^\s*(neuro|user|cmd)\s*[:：]\s*", re.I)
 
 
 def run_tool(op, args):
@@ -1334,7 +1338,7 @@ _GATE_INFLIGHT = False
 _GATE_LAST = 0.0
 _MIN_GAP = 1.2
 
-_WAIT_CAP = 6.0
+_WAIT_CAP = 6.0         # 单次调用退避总额上限（秒）
 _COOL_MIN = 3.0
 LLM_STREAM_DEADLINE_S = 25
 _COOL_UNTIL = 0.0
@@ -1413,7 +1417,7 @@ def _paced_open(req, timeout=90):
                 gap = _MIN_GAP - (time.time() - _GATE_LAST)
                 if gap <= 0:
                     _GATE_INFLIGHT = True
-                    break
+                    break                      # 拿到"唯一在飞"的名额，退出循环
                 wait = gap
         time.sleep(wait)
     try:
@@ -1438,6 +1442,7 @@ def _paced_open(req, timeout=90):
 
 
 class _ReleasingResponse:
+    """包一层：保证响应被close（或读完）时释放单飞锁。"""
 
     def __init__(self, resp):
         self._r = resp
@@ -1530,6 +1535,25 @@ def _describe_err(err):
     return str(err)
 
 
+def _unreachable(err):
+
+    import socket
+    cands = [err]
+    for attr in ("reason", "__cause__", "__context__"):
+        x = getattr(err, attr, None)
+        if x is not None and x is not err:
+            cands.append(x)
+    for x in cands:
+        if isinstance(x, (ConnectionRefusedError, socket.gaierror, socket.herror)):
+            return True
+    s = " ".join(str(x).lower() for x in cands)
+    return any(h in s for h in (
+        "getaddrinfo", "name or service not known", "name resolution",
+        "connection refused", "network is unreachable", "no route to host",
+        "积极拒绝", "拒绝", "找不到主机", "名称解析", "无法连接",
+        "10061", "11001", "10065"))
+
+
 def _open_upstream(cfg, messages, stream, retries=4, max_tokens_override=None):
 
     key = cfg.get("llm", {}).get("api_key", "")
@@ -1547,7 +1571,7 @@ def _open_upstream(cfg, messages, stream, retries=4, max_tokens_override=None):
     _thinking_mode = str(_llm_cfg.get("thinking_mode", "disabled")).lower()
     _thinking_on = (_thinking_mode not in ("disabled", "off", "none", ""))
     if _kimi:
-        pass
+        pass                          # Kimi 必须不传采样参数
     else:
         if _thinking_on:
             _effort = _llm_cfg.get("reasoning_effort", "high")
@@ -1610,6 +1634,7 @@ def _open_upstream(cfg, messages, stream, retries=4, max_tokens_override=None):
                     break
                 time.sleep(wait)
                 continue
+            # 5xx 服务端错误 → 退避后重试（这类等一下通常就好了）
             if e.code in (500, 502, 503, 504) and attempt < retries:
                 wait = min(4.0, 2 ** (attempt + 1))
                 waited += wait
@@ -1622,6 +1647,10 @@ def _open_upstream(cfg, messages, stream, retries=4, max_tokens_override=None):
             break
         except Exception as e:
             last_err = e
+            # 断网/拒绝连接 → 重试也白等，立刻放弃，交给 _open_with_fallback 的本地路径
+            if _unreachable(e):
+                print(f"[agent_bridge] 上游不可达（{e}）→ 直接交本地接管", flush=True)
+                break
             if attempt < retries:
                 wait = 2 ** (attempt + 1)
                 waited += wait
@@ -1634,6 +1663,26 @@ def _open_upstream(cfg, messages, stream, retries=4, max_tokens_override=None):
     print(f"[agent_bridge] 上游最终失败: {_describe_err(last_err)}"
           f"（本次退避累计 {waited:.1f}s）", flush=True)
     return None
+
+
+def _open_with_fallback(cfg, messages, stream, retries, max_tokens_override=None):
+
+    resp = _open_upstream(cfg, messages, stream, retries,
+                          max_tokens_override=max_tokens_override)
+    if resp is not None:
+        return resp
+    try:
+        import brain_router
+    except Exception as e:
+        print(f"[agent_bridge] 双脑模块不可用: {e}", flush=True)
+        return None
+    _budget = int(max_tokens_override
+                  or (cfg.get("llm", {}) or {}).get("chat_max_tokens", 900) or 900)
+    resp = brain_router.open_local_chat(messages, stream=stream, max_tokens=_budget)
+    if resp is not None:
+        print("[agent_bridge] 云端不可用 → 本地小脑接管本轮", flush=True)
+        _LAST["brain"] = "local"
+    return resp
 
 
 def llm_complete(cfg, messages, retries=4, max_tokens_override=None):
@@ -1655,9 +1704,10 @@ def llm_complete(cfg, messages, retries=4, max_tokens_override=None):
 
 def _llm_complete_once(cfg, messages, retries, max_tokens_override):
 
-    resp = _open_upstream(cfg, messages, False, retries,
-                          max_tokens_override=max_tokens_override)
+    resp = _open_with_fallback(cfg, messages, False, retries,
+                               max_tokens_override=max_tokens_override)
     if resp is None:
+        # 返回一句符合人设的话，而不是暴露错误信息
         _LAST["emotion"] = "worried"
         return FALLBACK_REPLY
     try:
@@ -1682,8 +1732,8 @@ def _fast_complete(cfg, ask, max_tokens=800, retries=1):
     fcfg = json.loads(json.dumps(cfg or {}))
     fcfg.setdefault("llm", {})
     fcfg["llm"]["model"] = fcfg["llm"].get("fast_model") or fcfg["llm"].get("model")
-    resp = _open_upstream(fcfg, [{"role": "user", "content": ask}],
-                          False, retries, max_tokens_override=max_tokens)
+    resp = _open_with_fallback(fcfg, [{"role": "user", "content": ask}],
+                               False, retries, max_tokens_override=max_tokens)
     if resp is None:
         return ""
     try:
@@ -1738,8 +1788,8 @@ def llm_stream(cfg, messages, retries=4, max_tokens_override=None):
 
 def _llm_stream_once(cfg, messages, retries, max_tokens_override, stats):
 
-    resp = _open_upstream(cfg, messages, True, retries,
-                          max_tokens_override=max_tokens_override)
+    resp = _open_with_fallback(cfg, messages, True, retries,
+                               max_tokens_override=max_tokens_override)
     if resp is None:
         yield ("emo", "worried")
         yield ("txt", strip_emotion_tags(FALLBACK_REPLY))
@@ -1748,8 +1798,8 @@ def _llm_stream_once(cfg, messages, retries, max_tokens_override, stats):
     raw = ""
     emitted = ""
     emo_sent = False
-    _emo_val = None
-    _cpp_sent = False
+    _emo_val = None  # 已下发的情绪（避免同一个值重复下发）
+    _cpp_sent = False  # 本轮是否已经交出过 C++ 代码块（上游重试时防止双发）
     _rt0 = time.time()
     try:
         with resp:
@@ -1856,6 +1906,7 @@ _CHAIN = {"count": 0, "since": 0.0, "task": None}
 
 
 def _allow_chain():
+
     if not TASK.get("active"):
         return False
     now = time.time()
@@ -1865,6 +1916,7 @@ def _allow_chain():
         _CHAIN["since"] = now
         _CHAIN["task"] = goal
     steps = TASK.get("steps") or []
+    # 上限 = 步骤数的 3 倍（至少 6，最多 30），给视觉定位/重试留余量，又不失控。
     cap = max(6, min(30, len(steps) * 3))
     if _CHAIN["count"] >= cap:
         return False
@@ -1899,6 +1951,7 @@ def _stream_text_events(cfg, messages):
                 _op, _args = _call.get("op"), (_call.get("args") or {})
             except Exception:
                 continue
+            # 安全 OPS 需要"执行+结果回灌"，次要轮次没有那套循环，保持旧行为
             if _op not in DESKTOP_OPS:
                 continue
             if not isinstance(_args, dict):
@@ -2143,6 +2196,7 @@ _VALID_EMO = {
     "sleepy", "dizzy", "mischievous", "proud", "relieved", "touched",
     "scheming", "trembling", "facepalm", "sparkle", "content_squint", "guilty",
 }
+# 顺序 = 优先级：越靠前越先命中。生气放最前，因为带脏话/反驳的句子同时可能含 happy 词。
 _EMO_RULES = [
     ("angry",    r"\b(annoying|annoyed|shut up|stupid|idiot|damn|hell|hate|ridiculous"
                  r"|seriously\?|furious|ugh|piss|jerk|dumb|forget it|whatever|nope|"
@@ -2592,6 +2646,7 @@ def chat_completions(body):
         ]
         return llm_complete(cfg, ask), _emo_extra({"pending": op})
 
+    # 安全操作 -> 直接执行并回灌结果
     result = run_tool(op, args)
     follow = msgs + [
         {"role": "assistant", "content": f"[[TOOL_RESULT:{json.dumps(result, ensure_ascii=False)}]]"},
@@ -2624,6 +2679,7 @@ def chat_stream(body):
 
     try:
         import example_reuse as er
+        # 同 llm_stream：示例在独立的一段 system 里，必须遍历所有 system 段才扫得到。
         for _m in msgs:
             if not isinstance(_m, dict) or _m.get("role") != "system":
                 continue

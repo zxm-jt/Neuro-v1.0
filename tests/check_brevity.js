@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// tests/check_brevity.js —— 短句化：提示词规则 + 场景判据 + 示例长度
-//
-// 用户的要求："她不应该把每一次交流都当成一次需要完整回答的考试。"
-// 三层保障：
-//   ① 提示词三段（BREVITY / RHYTHM / NATURAL HUMOUR）
-//   ② 20 组示例【全部短句示范】（示范克制，比规则更有效）
-//   ③ 请求层：闲聊小 token 预算 / 深度问题大预算
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.dirname(__dirname);
@@ -20,11 +13,6 @@ console.log('[1] 提示词三段规则在位');
 {
     const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
     const sp = cfg.llm.system_prompt;
-    // 【2026-11-22 修 · 测试过期】原版与开源版的提示词分段/措辞不同，
-    // 但【规则本身等价】。断言按"语义等价变体任一命中"来判，
-    // 而不是死抠某一句英文 —— 否则开源版那边会全线误报。
-    //   原版：CONVERSATIONAL BREVITY / LIVE CONVERSATION RHYTHM 两段
-    //   开源版：合并成 BREVITY & RHYTHM 一段
     const any = (...frags) => frags.some(f => sp.includes(f));
     ck('有 CONVERSATIONAL BREVITY 段',
         any('CONVERSATIONAL BREVITY', 'BREVITY & RHYTHM', 'REPLY LENGTH'));
@@ -49,17 +37,7 @@ console.log('[1] 提示词三段规则在位');
 
 console.log('\n[2] 示例：数量够 + 是【完整对话】而不是光秃秃一行');
 {
-    // 【2026-11-05 换标准】用户要求："对话示例必须写上"。
-    //   旧标准（一律 <= 90 字符）来自"刻意短"那一版，把示例压成了
-    //   「标签 + 半句话」，等于没给模型看【她到底怎么说话】的样本。
-    //   现在：示例必须是完整对话（有真实台词、能体现语气和结构），
-    //   同时保留几条"短回复/纯表情"的示范（有时少即是多），
-    //   并设上限防止又写成长篇。
     const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-    // 【2026-11-22 修 · 测试过期】示例块上一轮已从 llm.system_prompt 拆出，
-    // 搬到了 llm.persona_examples（由前端作为独立 system 段注入）。
-    // 这个测试还在读旧位置 → 解析到 0 条示例 → 全线误报。
-    // 现在：优先读 persona_examples，找不到再回落旧的 system_prompt 内嵌写法。
     let block = '';
     const pe = (cfg.llm && cfg.llm.persona_examples) || '';
     if (pe.includes('EXAMPLE DIALOGUES') || pe.includes('EXAMPLE CONVERSATIONS')) {
@@ -70,12 +48,6 @@ console.log('\n[2] 示例：数量够 + 是【完整对话】而不是光秃秃�
         const end = sp0.indexOf('【HOW TO LEARN FROM EXAMPLES');
         block = sp0.slice(start, end > 0 ? end : sp0.length);
     }
-    // 逐行解析：遇到用户台词行收集台词，遇到 'Neuro:' 收集回复（可跨行）
-    // 【关键】块标题行（"### 3. ..."）与 "--- 说明行" 必须跳过 ——
-    //   否则它们会被当成回复正文，把长度算高、把回复内容算脏。
-    // 【2026-11-22】用户台词前缀两项目不同：原版是 "cmd:"，
-    //   开源版是 "{user_name}:"（模板占位，前端注入时替换成实际名字）。
-    //   两种都要认，否则示例一条都解析不出来。
     const USER_RE = /^(?:cmd|user|\{user_name\}):\s*/;
     const ex = [];
     {
@@ -101,16 +73,12 @@ console.log('\n[2] 示例：数量够 + 是【完整对话】而不是光秃秃�
         }
         if (cmdText && replyText) ex.push([cmdText, replyText]);
     }
-    // 数量下限按【场景数】算，不按对话条数算 —— 两项目的示例条数不同
-    // （原版 17 组场景 / 开源版 9 组场景），但底线要求一样：
-    // 至少 9 组场景、至少 12 条对话，而且每组场景都要有真实台词。
     const sceneCount = (block.match(/^###\s+\d+\./gm) || []).length;
     ck('示例场景数 >= 9', sceneCount >= 9, `实际 ${sceneCount}`);
     ck('示例数量 >= 12', ex.length >= 12, `实际 ${ex.length}`);
     ck('每个示例都有 Neuro 的回复', ex.every(m => m[1] && m[1].length > 0),
         `空回复 ${ex.filter(m => !m[1]).length} 个`);
 
-    // 归一化回复文本（剥掉情绪标签 —— 标签不是台词）
     const norm = (t) => t.split(String.fromCharCode(92) + 'n').join(' ')
         .replace(/[\[\u3010]\s*[A-Za-z0-9_\u4e00-\u9fff \-]{1,40}?\s*[\]\u3011]/g, '')
         .replace(/\s+/g, ' ').trim();
@@ -125,7 +93,6 @@ console.log('\n[2] 示例：数量够 + 是【完整对话】而不是光秃秃�
     ck('示例平均长度 <= 280（防止又写成长篇）', avg <= 280, `实际 ${avg.toFixed(1)}`);
     ck('没有失控的超长示例（最长 <= 900）',
         Math.max(...lens) <= 900, `最长 ${Math.max(...lens)}`);
-    // 不该出现的模式：每个回复都带问号
     const withQ = ex.filter(m => norm(m[1]).endsWith('?')).length;
     ck('不是每条都以问号结尾（留白）', withQ < ex.length * 0.5,
         `${withQ}/${ex.length} 条以问号结尾`);

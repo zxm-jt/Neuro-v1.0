@@ -1,3 +1,5 @@
+"""连续视觉理解管理器 —— 把"她看到的东西"接进 Neuro 的对话与记忆。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -35,14 +37,14 @@ def _cfg_dict() -> dict:
 try:
     from PIL import Image
     _HAS_PIL = True
-except Exception:
+except Exception:  # pragma: no cover - 环境缺依赖时的降级路径
     Image = None
     _HAS_PIL = False
 
 try:
     import numpy as np
     _HAS_NUMPY = True
-except Exception:
+except Exception:  # pragma: no cover
     np = None
     _HAS_NUMPY = False
 
@@ -63,6 +65,11 @@ def _cfg_fallback() -> dict:
 
 
 MAX_OBSERVATIONS = int(_cfg_free("max_observations", 5) or 5)
+def _vision_engine() -> str:
+
+    return str(_cfg_free("engine", "vlm") or "vlm").strip().lower()
+
+
 def _speak_min_interval_s() -> float:
 
     try:
@@ -128,6 +135,7 @@ _DISTILL_SYSTEM_PROMPT = (
 )
 
 
+# 兼容旧代码里可能引用的模块级常量（诊断面板等）
 SPEAK_MIN_INTERVAL_S = _speak_min_interval_s()
 SPEAK_MAX_AGE_S = _speak_max_age_s()
 OBS_DUP_SIM = float(_cfg_free("observation_dup_similarity", 0.82) or 0.82)
@@ -241,6 +249,7 @@ def _jpeg_to_data_url(jpeg_bytes: bytes) -> str:
 
 
 class Observation:
+    """一条视觉观察。"""
 
     __slots__ = ("text", "at", "source", "count")
 
@@ -256,6 +265,7 @@ class Observation:
 
 
 class VisionManager:
+    """连续视觉理解 + 视觉观察的上下文管理（免费 HTTP 视觉 API）。"""
 
     def __init__(self, on_speech: Optional[Callable[[str, dict], None]] = None,
                  on_status: Optional[Callable[[dict], None]] = None):
@@ -304,13 +314,14 @@ class VisionManager:
     @property
     def active(self) -> bool:
 
-        return bool(self._running and self.enabled and self.api_key)
+        return bool(self._running and self.enabled
+                    and (self.api_key or _vision_engine() == "screen_text"))
 
     def status(self) -> dict:
         return {
             "enabled": self.enabled,
             "running": self._running,
-            "connected": self.active,
+            "connected": self.active,        # 兼容旧字段名：语义变为"链路可用"
             "autopush": self.autopush,
             "fps": self.fps,
             "frames": self._frame_seq,
@@ -340,7 +351,7 @@ class VisionManager:
         if not self.enabled:
             self._emit_status(state="disabled")
             return False
-        if not self.api_key:
+        if not self.api_key and _vision_engine() != "screen_text":
             self._emit_status(
                 state="no_key",
                 message="未配置免费视觉 API Key（config.json → vision.free.api_key，"
@@ -550,6 +561,9 @@ class VisionManager:
             "api_key": self.api_key,
             "model": (_cfg_free("model", "glm-4v-flash") or "glm-4v-flash").strip(),
         }
+        if _vision_engine() == "screen_text":
+            return self._observe_by_text(question)
+
         text, err = self._post_vision(primary, jpeg_bytes, question)
         if text:
             self._calls_ok += 1
@@ -570,10 +584,93 @@ class VisionManager:
                 return text
             err = f"{err} | fallback: {err2}"
 
+        if _vision_engine() == "hybrid":
+            txt = self._observe_by_text(question)
+            if txt:
+                self._calls_ok += 1
+                self._last_error = ""
+                _dprint(f"[vision] 视觉失败，文字通道顶上: {txt[:50]}", flush=True)
+                return txt
+
         self._calls_fail += 1
         self._last_error = err or "unknown"
         self._emit_status(state="vision_error", message=self._last_error)
         return ""
+
+    def _observe_by_text(self, question: Optional[str]) -> str:
+
+        try:
+            import screen_reader
+        except Exception as e:
+            _dprint(f"[vision] screen_reader 不可用: {e}", flush=True)
+            return ""
+        try:
+            obs = screen_reader.observe()
+        except Exception as e:
+            _dprint(f"[vision] 屏幕抽取失败: {e}", flush=True)
+            return ""
+        payload_text = screen_reader.to_sentence_prompt(obs)
+        if not payload_text:
+            return ""
+
+        # 大脑用 llm 段（DeepSeek 或已切成本地模型），密钥走 secret_store 统一解析
+        try:
+            import secret_store
+            cfg = secret_store.load_config()
+        except Exception:
+            cfg = {}
+        llm = (cfg.get("llm") or {})
+        url = str(llm.get("upstream_url") or "").rstrip("/")
+        key = str(llm.get("api_key") or "").strip() or os.environ.get("NEURO_LLM_KEY", "")
+        model = str(llm.get("model") or "").strip()
+        if not url or not key or not model:
+            _dprint("[vision/text] 大脑未配置（llm.upstream_url/api_key/model），跳过", flush=True)
+            return ""
+
+        if not question:
+            sys_p = _VISION_PROACTIVE_PROMPT
+        else:
+            sys_p = _VISION_SYSTEM_PROMPT + " " + _VISION_ASK_SUFFIX + str(question)
+        sys_p += ("\n\nNOTE: you get NO picture this time. What follows is text extracted from "
+                  "his screen by accessibility APIs: the foreground program, the window title, "
+                  "and the visible text inside it. Judge the activity from that. Empty or odd "
+                  "strings are UI chrome (menus, buttons, tab labels) - ignore them.")
+
+        body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": sys_p},
+                {"role": "user", "content": payload_text},
+            ],
+            "stream": False,
+            "max_tokens": int(_cfg_free("max_tokens", 256) or 256),
+            "temperature": 0.2,
+            "thinking": {"type": "disabled"},
+        }
+        req = urllib.request.Request(
+            url + "/chat/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {key}"},
+            method="POST",
+        )
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(req, timeout=float(_cfg_free("api_timeout_s", 8) or 8)) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            self._calls_fail += 1
+            self._last_error = f"{type(e).__name__}: {e}"
+            _dprint(f"[vision/text] 大脑调用失败: {e}", flush=True)
+            return ""
+        msg = ((data.get("choices") or [{}])[0].get("message") or {})
+        content = (msg.get("content") or "").strip()
+        if content:
+            self._calls_ok += 1
+            self._last_error = ""
+            _dprint(f"[vision/text] {obs.get('process')} → {content[:60]} ({time.time()-t0:.2f}s)",
+                    flush=True)
+        return content
 
     def _post_vision(self, cfg: dict, jpeg_bytes: bytes, question: Optional[str]):
 
@@ -586,16 +683,49 @@ class VisionManager:
         user_text = (
             _VISION_PROACTIVE_PROMPT if not question else
             _VISION_SYSTEM_PROMPT + " " + _VISION_ASK_SUFFIX + question)
+
+        _dual_on = bool(_cfg_free("dual_frame", True)) and not question
+        _prev = getattr(self, "_prev_frame", None)
+        _prev_ts = float(getattr(self, "_prev_frame_ts", 0.0) or 0.0)
+        _dual_max_age = float(_cfg_free("dual_frame_max_age_s", 30) or 30)
+        _use_dual = bool(_dual_on and _prev and (time.time() - _prev_ts) <= _dual_max_age)
+        if _use_dual:
+            user_text = (
+                "Two frames of the same screen: Frame 1 is earlier, Frame 2 is now. "
+                "In 1-2 short English sentences: what did he just DO, and what is he "
+                "about to do next? Read his intent, do not describe the layout.\n\n" + user_text
+            )
+        if _use_dual:
+            content = [
+                {"type": "text", "text": "Frame 1 (earlier):"},
+                {"type": "image_url", "image_url": {"url": _jpeg_to_data_url(_prev)}},
+                {"type": "text", "text": "Frame 2 (now):"},
+                {"type": "image_url", "image_url": {"url": _jpeg_to_data_url(jpeg_bytes)}},
+                {"type": "text", "text": user_text},
+            ]
+        else:
+            content = [
+                {"type": "image_url",
+                 "image_url": {"url": _jpeg_to_data_url(jpeg_bytes)}},
+                {"type": "text", "text": user_text},
+            ]
+        _ctx = ""
+        if _cfg_free("attach_screen_text", True) and not question:
+            try:
+                import screen_reader
+                _obs = screen_reader.observe(max_chars=300)
+                _ctx = screen_reader.to_sentence_prompt(_obs)[:400]
+            except Exception:
+                _ctx = ""
+        if _ctx:
+            content.append({"type": "text", "text": "Screen text context (exact, from accessibility APIs):\n" + _ctx})
+
         body = {
             "model": model,
             "messages": [
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "image_url",
-                         "image_url": {"url": _jpeg_to_data_url(jpeg_bytes)}},
-                        {"type": "text", "text": user_text},
-                    ],
+                    "content": content,
                 }
             ],
             "stream": False,
@@ -628,6 +758,7 @@ class VisionManager:
         msg = ((data.get("choices") or [{}])[0].get("message") or {})
         content = (msg.get("content") or "").strip()
         if not content:
+            # 有些模型返回 content 为分段数组
             if isinstance(msg.get("content"), list):
                 content = " ".join(
                     str(seg.get("text") or "") for seg in msg["content"]
@@ -635,6 +766,12 @@ class VisionManager:
                 ).strip()
         if not content:
             return "", "empty content"
+        # 记住这一帧，下一轮拿它当"Frame 1"做对比（只在主动注视时有意义）
+        try:
+            self._prev_frame = jpeg_bytes
+            self._prev_frame_ts = time.time()
+        except Exception:
+            pass
         return content, ""
 
 

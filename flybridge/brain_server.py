@@ -1,3 +1,5 @@
+"""brain_server.py -- the bridge: connectome at N Hz + HTTP in/out.
+Run:"""
 from __future__ import annotations
 
 import argparse
@@ -18,14 +20,13 @@ if "NUMBA_NUM_THREADS" not in os.environ:
     if _want and _want != "0":
         os.environ["NUMBA_NUM_THREADS"] = _want
 
-import numpy as np
+import numpy as np  # noqa: E402
 
-from . import assoc as assoc_mod, clusters as clusters_mod
-from . import encoder as encoder_mod
-from . import trainer as trainer_mod
-from . import heads as heads_mod
-from . import persist, spare_pool
-from . import episodes as episodes_mod, ckpt as ckpt_mod
+from . import assoc as assoc_mod, clusters as clusters_mod  # noqa: E402
+from . import encoder as encoder_mod  # noqa: E402
+from . import trainer as trainer_mod  # noqa: E402
+from . import heads as heads_mod  # noqa: E402
+from . import persist, spare_pool, episodes as episodes_mod, ckpt as ckpt_mod  # noqa: E402
 
 DT = 0.020
 DEFAULT_HZ = 30.0
@@ -45,122 +46,16 @@ def _text_ratio(a: str, b: str) -> float:
         return (len(sa & sb) / len(sa | sb)) if (sa | sb) else 0.0
 
 
-_MIN_BYTES = {"brain.npz": 20_000_000, "weights.npz": 100_000_000}
-
-
-def _data_dir() -> Path:
-
-    from flybrain import data as _fd
-    return Path(_fd.DATA)
-
-
-def _npz_ok(path: Path, min_bytes: int) -> bool:
-
-    try:
-        if not path.exists() or path.stat().st_size < min_bytes:
-            return False
-        import zipfile
-        with zipfile.ZipFile(path) as z:
-            if not z.namelist() or z.testzip() is not None:
-                return False
-        return True
-    except Exception:
-        return False
-
-
-def _clean_partials(data: Path) -> int:
-
-    removed = 0
-    for pat in ("*.p[0-9][0-9]", "*.part", "*.crdownload", "*.download"):
-        for p in data.glob(pat):
-            try:
-                p.unlink()
-                removed += 1
-            except OSError:
-                pass
-    return removed
-
-
-def _verified_cache(data: Path):
-
-    import hashlib
-    p = data / ".verified.json"
-    try:
-        return p, json.loads(p.read_text("utf-8"))
-    except Exception:
-        return p, {}
-
-
-def _ensure_brain_data() -> Path:
-
-    from flybrain.data import FILES, download
-
-    data = _data_dir()
-    try:
-        data.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        raise SystemExit(f"[brain] 无法创建数据目录 {data}：{e}")
-
-    n = _clean_partials(data)
-    if n:
-        print(f"[brain] 已清理残留分片 {n} 个", flush=True)
-
-    cache_path, cache = _verified_cache(data)
-
-    def stamp(p: Path) -> str:
-        st = p.stat()
-        return f"{st.st_size}:{st.st_mtime_ns}"
-
-    bad = []
-    for name, floor in _MIN_BYTES.items():
-        p = data / name
-        if not p.exists():
-            continue
-        if cache.get(name) == stamp(p):
-            continue
-        if not _npz_ok(p, floor):
-            bad.append(p)
-        else:
-            cache[name] = stamp(p)
-
-    for p in bad:
-        size_mb = p.stat().st_size / 1e6
-        print(f"[brain] {p.name} 不完整（{size_mb:.0f}MB），删除后重下", flush=True)
-        try:
-            p.unlink()
-        except OSError as e:
-            raise SystemExit(f"[brain] 无法删除损坏文件 {p}：{e}")
-
-    missing = [n for n in FILES if not (data / n).exists()]
-    if missing:
-        print(f"[brain] 首次运行：下载连接组数据（约 260MB，仅一次）→ {data}", flush=True)
-        try:
-            download(data)
-        except Exception as e:
-            raise SystemExit(
-                f"[brain] 下载失败：{e}\n"
-                f"[brain] 请删除 {data} 后重试（需约 260MB 磁盘、可访问 GitHub 的网络）。")
-
-    for name, floor in _MIN_BYTES.items():
-        p = data / name
-        if not _npz_ok(p, floor):
-            raise SystemExit(
-                f"[brain] {p} 仍不完整。请删除 {data} 后重试。")
-        cache[name] = stamp(p)
-
-    try:
-        cache_path.write_text(json.dumps(cache), "utf-8")
-    except Exception:
-        pass
-    return data
-
-
 class BrainCore:
     def __init__(self, seed: int = 64, save_every_s: float = 12.0, hz: float = DEFAULT_HZ,
                  managed: bool = False):
         from flybrain import FlyBrain
         self.hz = float(hz)
         self.period = 1.0 / self.hz
+        self.cur_hz = self.hz
+        self._idle_hz = max(2.0, float(os.environ.get("NEURO_BRIDGE_IDLE_HZ", "8")))
+        self._idle_after_s = max(3.0, float(os.environ.get("NEURO_BRIDGE_IDLE_AFTER_S", "25")))
+        self._last_stim = time.time()
         self.brain = FlyBrain(device="cpu", sensory_input=False, seed=seed)
         self.lock = threading.Lock()
         self.frame = 0
@@ -225,7 +120,7 @@ class BrainCore:
         self._last_reward_at = 0.0
         self.episodes = episodes_mod.EpisodeLedger()
         self._last_episode_at = 0.0
-        self._last_event = None
+        # 托管模式：父进程（后端）死了就自己退出，避免孤儿长期烧 CPU
         self.managed = bool(managed)
         self._last_client = time.time()
         self._idle_limit = float(os.environ.get('NEURO_BRIDGE_IDLE_S', '120'))
@@ -266,8 +161,7 @@ class BrainCore:
             if not self.managed:
                 continue
             if time.time() - self._last_client > self._idle_limit:
-                print(f"[bridge] {int(self._idle_limit)}s 没有客户端，判定父进程已退出 → 存档并退出",
-                      flush=True)
+                print(f'[bridge] {int(self._idle_limit)}s 没有客户端，判定父进程已退出 → 存档并退出', flush=True)
                 try:
                     self.stop()
                 except Exception:
@@ -302,8 +196,13 @@ class BrainCore:
             print(f"[persist] 存盘失败: {e}", file=sys.stderr)
 
     def push_input(self, payload: dict):
+        self._last_stim = time.time()
         with self.lock:
             self._pending.append(payload)
+
+    def note_view(self):
+
+        self._last_stim = time.time()
 
     def reward(self, r: float, why: str = "", expr: str | None = None):
 
@@ -328,6 +227,7 @@ class BrainCore:
         self._reward_pending = True
 
     def _attribute_reward(self, r: float, why: str):
+
         try:
             last = getattr(self, "_last_event", None)
             feats = (last or {}).get("f") or dict(self._feat_now)
@@ -342,9 +242,23 @@ class BrainCore:
         except Exception:
             pass
 
+    def _tune_hz(self):
+
+        try:
+            idle_for = time.time() - float(self._last_stim)
+            want = self.hz
+            if idle_for > self._idle_after_s and not self._speaking:
+                want = min(self.hz, self._idle_hz)
+            if abs(want - self.cur_hz) > 1e-6:
+                self.cur_hz = want
+                self.period = 1.0 / want
+        except Exception:
+            pass
+
     def _loop(self):
         t_next = time.perf_counter()
         while not self._stop.is_set():
+            self._tune_hz()
             try:
                 self._step_once()
             except Exception as e:
@@ -367,6 +281,7 @@ class BrainCore:
             self._intero_push(p)
             self._percept_push(p)
             self._speech_push(p)
+        inj += self._vis_tonic()
         for idx, amount in inj:
             self._apply(idx, amount)
         _raw = float(sum(float(np.abs(np.asarray(a, dtype=np.float32)).mean())
@@ -393,6 +308,7 @@ class BrainCore:
             kc[self.speech_kc] = 1.0
             self._mem_key_source = ("speech+" + self._mem_key_source)
 
+        # ---- 回忆先算：它要参与读出（C），否则记忆对行为没有影响 ----
         rec = self.assoc.recall(kc)
 
         rates = self._pooled_rates(fired)
@@ -468,6 +384,19 @@ class BrainCore:
         else:
             self.brain.v[i] += arr.reshape(-1, 1)
 
+    def _vis_tonic(self) -> list:
+
+        v = getattr(self, "_vis_hold", None)
+        if v is None or not len(v):
+            return []
+        self._vis_hold = v * 0.80
+        if float(self._vis_hold.max()) < 0.02:
+            self._vis_hold = None
+            return []
+        visual = self.vis_idx
+        n = min(len(self._vis_hold), len(visual))
+        return [(visual[:n], self._col(self._vis_hold[:n]) * 0.06)]
+
     def _encode(self, p: dict) -> list:
 
         inj = []
@@ -477,7 +406,8 @@ class BrainCore:
             visual = np.asarray(self.brain.visual, dtype=np.int64)
             n = min(len(vis), len(visual))
             if n > 0:
-                inj.append((visual[:n], self._col(vis[:n]) * 0.6))
+                inj.append((visual[:n], self._col(vis[:n]) * 0.30))
+                self._vis_hold = np.asarray(vis[:n], dtype=np.float32).copy()
         aud = float(s.get("audio") or 0.0)
         if aud > 0:
             pool = self._pool_arrays.get("intero_buffer")
@@ -556,6 +486,7 @@ class BrainCore:
             self._trace({"ev": "speak_stop", "drive": round(drive, 3)})
 
     def _capture_event(self, kind: str, key: str = ""):
+
         try:
             self._last_event = {
                 "kind": kind,
@@ -608,7 +539,7 @@ class BrainCore:
                                "text": text[:400], "at": now, "salience": s,
                                "novelty": round(1.0 - float(self.scalars["habituation"]), 3)}
         if s >= 0.5:
-            self._capture_event("observe", key=text[:48])
+            self._capture_event("percept", key=text[:48])
         pool = self._pool_arrays.get("affect_integrator")
         if pool is not None and pool.size:
             self._apply(pool, self._col(0.10 * max(0.1, s)))
@@ -679,6 +610,7 @@ class BrainCore:
                     pos[m] = rng.normal(0, 1, size=(int(m.sum()), 3)).astype(np.float32)
                     continue
                 c = pos[gm].mean(axis=0)
+                # 抖动幅度取同类坐标的标准差 × 0.15，避免补位的点排成一条线
                 sd = pos[gm].std(axis=0) * 0.15 + 1e-3
                 n_bad = int((m & bad).sum())
                 pos[m & bad] = c + rng.normal(0, 1, size=(n_bad, 3)).astype(np.float32) * sd
@@ -730,7 +662,7 @@ class BrainCore:
         return {"v": 1, "ok": True, "frame": frame, "n_sample": self.v3_n,
                 "frames": [{"f": f, "d": base64.b64encode(d).decode("ascii")} for f, d in burst],
                 "spont": round(self.v3_spont_last, 4), "speaking": speaking,
-                "axes": dict(self._axes), "hz": self.hz}
+                "axes": dict(self._axes), "hz": self.cur_hz}
 
     def viz3d_points(self) -> bytes:
         return self._v3_blob
@@ -801,17 +733,18 @@ class BrainCore:
             "frame": frame,
             "actions": acts,
             "speaking": speaking,
-            "value": heads_mod.value(self.head, feats),
             "emotion": self._emotion(axes),
             "recall": dict(self._recall),
             "attention": self.attention(),
             "memory_key": self._mem_key_source,
-            "learning": {"runs": self.trainer.runs, "last": self.trainer.last_stats},
+            "value": round(heads_mod.value(self.head, feats), 4),
+            "learning": {"runs": self.trainer.runs, "last": self.trainer.last_stats,
+                         "episodes": len(self.episodes)},
             "axes": axes,
             "features": {k: round(v, 4) for k, v in feats.items()},
             "pools": {k: round(v, 4) for k, v in rates.items()},
             "scalars": {k: round(float(v), 3) for k, v in self.scalars.items()},
-            "health": {"fps": round(self.fps, 1), "ms": round(self.ms, 2), "hz": self.hz,
+            "health": {"fps": round(self.fps, 1), "ms": round(self.ms, 2), "hz": self.cur_hz,
                        "brain_time_ratio": round(self.hz * DT, 3)},
         }
 
@@ -887,6 +820,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/viz3d/meta"):
             self._send(200, self.core.viz3d_meta())
         elif self.path.startswith("/viz3d/spikes"):
+            self.core.note_view()
             since = 0
             try:
                 from urllib.parse import urlparse, parse_qs
@@ -896,6 +830,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._send(200, self.core.viz3d_payload(since=since))
         elif self.path.startswith("/viz"):
+            self.core.note_view()
             since = 0
             try:
                 from urllib.parse import urlparse, parse_qs
@@ -961,46 +896,20 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
-class _ExclusiveServer(ThreadingHTTPServer):
-
-    daemon_threads = True
-
-
-def _already_serving(port: int, timeout: float = 1.2) -> bool:
-
-    import urllib.request
-
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
-            if r.status != 200:
-                return False
-            return b'"frame"' in r.read(4096)
-    except Exception:
-        return False
-
-
 def serve(port: int = 6007, seed: int = 64, hz: float = DEFAULT_HZ, managed: bool = False):
-    if _already_serving(port):
-        print(f"[bridge] 端口 {port} 已有脑桥在跑，本进程退出（不重复仿真）", flush=True)
-        return
-    _ensure_brain_data()
-    core = None
+    core = BrainCore(seed=seed, hz=hz, managed=managed)
+    Handler.core = core
+    core.start()
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"[bridge] http://127.0.0.1:{port}  brain={core.brain.n} neurons  hz={hz}", flush=True)
     try:
-        core = BrainCore(seed=seed, hz=hz, managed=managed)
-        Handler.core = core
-        core.start()
-        srv = _ExclusiveServer(("127.0.0.1", port), Handler)
-        print(f"[bridge] http://127.0.0.1:{port}  brain={core.brain.n} neurons  hz={hz}", flush=True)
-        try:
-            srv.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            srv.server_close()
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
-        if core is not None:
-            core.stop()
-            print("[bridge] stopped, state saved", flush=True)
+        srv.server_close()
+        core.stop()
+        print("[bridge] stopped, state saved", flush=True)
 
 
 def main(argv=None):

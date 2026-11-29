@@ -85,7 +85,6 @@ function lastSessionMarkIndex(lines) {
     return -1
 }
 
-
 function tailLines(file, limit, filter, fromOffset = 0) {
     try {
         if (!fs.existsSync(file)) return []
@@ -166,7 +165,6 @@ class ChatMonitor {
         this.protect = opts.protect !== false
         this.alwaysOnTop = opts.alwaysOnTop === true
         this.backendUrl = opts.backendUrl || 'http://127.0.0.1:6006/v1/vision/status'
-        
         this.onClose = opts.onClose || null
         this.getExitLines = opts.getExitLines || null
         this._diagOffset = 0
@@ -180,8 +178,9 @@ class ChatMonitor {
         this._browserTabsTime = 0
         this._sysRefreshing = false
         this._browserRefreshing = false
+        this._tickBusy = false
         this._registerTerminalIpc()
-        this._registerControlIpc()     
+        this._registerControlIpc()     // 进程/应用管理控制
     }
 
     static addTermListener(win) {
@@ -447,7 +446,6 @@ class ChatMonitor {
                 return { ok: false, error: (e && e.message) || '打开失败' }
             }
         })
-        
         ipcMain.handle('fs:read', (_e, dir, name) => {
             try {
                 const target = String(dir || '').trim()
@@ -458,7 +456,7 @@ class ChatMonitor {
                 if (st.isDirectory()) return { ok: false, error: '是文件夹，不是文件' }
                 if (st.size > 512 * 1024) return { ok: false, error: '文件过大（>512KB），不预览' }
                 const ext = path.extname(nm).toLowerCase().replace('.', '')
-                const TEXT_EXT = new Set(['txt','md','markdown','cpp','h','hpp','c','cs','cc','java','py','js','mjs','cjs','ts','jsx','tsx','json','xml','yml','yaml','html','htm','css','scss','less','go','rs','sh','bat','user','ps1','sql','ini','conf','cfg','log','toml','svg','vue','rb','php','swift','kt','lua','r','pl','dart','gradle','properties','env','gitignore','dockerfile'])
+                const TEXT_EXT = new Set(['txt','md','markdown','cpp','h','hpp','c','cs','cc','java','py','js','mjs','cjs','ts','jsx','tsx','json','xml','yml','yaml','html','htm','css','scss','less','go','rs','sh','bat','cmd','ps1','sql','ini','conf','cfg','log','toml','svg','vue','rb','php','swift','kt','lua','r','pl','dart','gradle','properties','env','gitignore','dockerfile'])
                 if (!TEXT_EXT.has(ext)) return { ok: false, error: '非文本文件（.' + (ext || '无扩展名') + '），不支持预览' }
                 const buf = fs.readFileSync(full)
                 let text
@@ -468,7 +466,7 @@ class ChatMonitor {
                     text = buf.toString('utf8')
                     if (text.indexOf('\uFFFD') >= 0) text = buf.toString('latin1')
                 }
-                
+                // 前端显示安全：限制行数，超长截断并提示
                 return { ok: true, name: nm, text }
             } catch (e) {
                 return { ok: false, error: (e && e.message) || '读取失败' }
@@ -556,7 +554,7 @@ class ChatMonitor {
         ipcMain.handle('sys:launch', async (_e, target) => {
             if (!target) return { ok: false, error: '空目标' }
             try {
-                
+                // target 可能是路径 / exe 名 / URL / shell 命令
                 if (/^https?:\/\//i.test(target)) {
                     const { shell } = require('electron')
                     await shell.openExternal(target)
@@ -584,7 +582,7 @@ class ChatMonitor {
         })
     }
 
-    
+    // 把终端输出推给【所属窗口 + 所有订阅窗口】（防止窗口已关时还在广播）
     _pushTermData(text) {
         const w = this._shellWindow
         if (w && !w.isDestroyed()) {
@@ -614,7 +612,7 @@ class ChatMonitor {
         if (this._shell && this._shell.exitCode !== null) this._shell = null
     }
 
-    
+    // 窗口关闭时带走 shell，避免孤儿 PowerShell 进程
     _cleanupShell() {
         const sh = this._shell
         if (sh && sh.exitCode === null) {
@@ -704,6 +702,14 @@ class ChatMonitor {
     }
 
     async _tick() {
+        if (this._tickBusy) return;
+        this._tickBusy = true;
+        try { await this._tickOnce(); }
+        catch (e) {   }
+        finally { this._tickBusy = false; }
+    }
+
+    async _tickOnce() {
         if (!this.win || this.win.isDestroyed() || this.win.webContents.isLoading()) return
         const status = await getJson(this.backendUrl)
         const allChat = readLines(CHAT_LOG())

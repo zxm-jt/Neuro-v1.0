@@ -60,7 +60,11 @@ Step 'node --check (front-end)' {
 }
 
 $jsTests = @(
-    'tests\check_brevity.js'
+    'tests\check_brevity.js',
+    'tests\check_stream_asr_front.js',
+    'tests\_verify_2d_drag.js',
+    'tests\_verify_speech_gate.js',
+    'tests\_verify_live_mirror.js'
 )
 foreach ($t in $jsTests) {
     if (-not (Test-Path (Join-Path $root $t))) { continue }
@@ -72,7 +76,9 @@ $pyTests = @(
     'tests\check_example_reuse.py',
     'tests\check_short_reply_flush.py',
     'tests\check_subtitle_order.py',
-    'tests\check_tts_playback_loop.py'
+    'tests\check_tts_playback_loop.py',
+    'tests\check_arbiter.py',
+    'tests\check_metacognition_1115.py'
 )
 foreach ($t in $pyTests) {
     if (-not (Test-Path (Join-Path $root $t))) { continue }

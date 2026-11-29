@@ -1,3 +1,5 @@
+"""drive_client.py — 果蝇脑（flybridge）的唯一边界层。"""
+
 from __future__ import annotations
 
 import json
@@ -16,6 +18,7 @@ POST_TIMEOUT = 0.4
 
 
 class DriveState:
+    """一帧脑状态的只读快照（全部基本类型，可 JSON 化）。"""
 
     __slots__ = ("raw", "ts", "available")
 
@@ -66,6 +69,7 @@ class DriveState:
 
     @property
     def value(self) -> float:
+
         return _finite(self.raw.get("value", 0.0))
 
     @property
@@ -80,6 +84,7 @@ class DriveState:
         return float((self.raw.get("scalars") or {}).get("sleep_pressure", 0.0))
 
     def summary(self) -> dict:
+        # age_s 在"从没拉到过"时是 inf，JSON 不能序列化 → 用 None 表示从未连上
         return {"available": self.available,
                 "age_s": (round(self.age_s, 2) if (self.ts > 0 and math.isfinite(self.age_s)) else None),
                 "speak": round(self.speak, 3), "speaking": self.speaking,
@@ -143,6 +148,7 @@ class DriveClient:
         except Exception:
             self.fails += 1
             with self._lock:
+                # 保留上一帧但标记不可用：调用方据此回落到静态默认
                 self._state = DriveState(self._state.raw, self._state.ts, False)
 
     def _drain_posts(self):
@@ -158,7 +164,7 @@ class DriveClient:
                 urllib.request.urlopen(req, timeout=POST_TIMEOUT).read()
                 self.posts_ok += 1
             except Exception:
-                pass
+                pass                  # 桥没起/忙：事件丢弃，不阻塞任何调用方
 
     def latest(self) -> DriveState:
         with self._lock:
@@ -185,9 +191,27 @@ class DriveClient:
         elif kind == "audio":
             senses["audio"] = amp
         elif kind == "vision":
-            senses["vision"] = [amp] * 64
+            patch = None
+            try:
+                import retina as _retina
+                patch = _retina.patch_if_fresh()
+            except Exception:
+                patch = None
+            senses["vision"] = list(patch) if patch is not None else [amp] * 64
         if senses:
             self._post("/in", {"v": 1, "senses": senses, "intero": {}})
+
+    def retina(self, patch, motion: float = 0.0):
+
+        try:
+            import numpy as _np
+            arr = _np.asarray(patch, dtype=_np.float32).reshape(-1)
+            vals = [round(float(v), 3) for v in arr]
+        except Exception:
+            return
+        if not vals:
+            return
+        self._post("/in", {"v": 1, "senses": {"vision": vals}, "intero": {}})
 
     def reward(self, r: float, expr: str | None = None, why: str = ""):
 

@@ -615,6 +615,8 @@ function createWindow() {
     })
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setIgnoreMouseEvents(true, { forward: true });
+    // 记录初始真实状态，_applyIgnore 才不会在首帧重复设置一次
+    try { _ignoreState.set(win.id, { ignore: true, forward: true }) } catch (e) {}
     win.setMenu(null)
     win.setPosition(0, 0)
     win.loadFile('index.html')
@@ -1094,8 +1096,38 @@ ipcMain.on('window-move', (event, { mouseX, mouseY }) => {
     win.setPosition(newX, newY)
 })
 
+function _isPetWindow(w) {
+    try { return /index\.html/i.test(w.webContents.getURL()) } catch (e) { return false }
+}
+// 同一窗口连续收到完全相同的 (ignore, forward) 不再调用 setIgnoreMouseEvents，
+// 避免 Windows 反复重算光标导致闪烁。
+const _ignoreState = new Map()
+function _applyIgnore(win, ignore, forward) {
+    const prev = _ignoreState.get(win.id)
+    if (prev && prev.ignore === ignore && prev.forward === forward) return
+    _ignoreState.set(win.id, { ignore, forward })
+    win.setIgnoreMouseEvents(ignore, forward ? { forward: true } : undefined)
+}
 ipcMain.on('set-ignore-mouse-events', (event, { ignore, options }) => {
-    BrowserWindow.fromWebContents(event.sender).setIgnoreMouseEvents(ignore, options)
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.isDestroyed()) return
+    if (!ignore) {
+        const focused = BrowserWindow.getFocusedWindow()
+        if (focused && !focused.isDestroyed() && !_isPetWindow(focused)) {
+            try {
+                const p = screen.getCursorScreenPoint()
+                const b = focused.getBounds()
+                if (p.x >= b.x && p.x < b.x + b.width &&
+                    p.y >= b.y && p.y < b.y + b.height) {
+                    return
+                }
+            } catch (e) { /* 取不到就按原逻辑走 */ }
+        }
+    }
+    _applyIgnore(win, !!ignore, !!(options && options.forward))
+})
+app.on('browser-window-created', (_e, w) => {
+    w.once('closed', () => { try { _ignoreState.delete(w.id) } catch (e) {} })
 })
 
 ipcMain.on('request-top-most', (event) => {
