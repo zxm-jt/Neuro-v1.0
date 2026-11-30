@@ -880,8 +880,11 @@ class VisionManager:
                 {"role": "system", "content": _DISTILL_SYSTEM_PROMPT},
                 {"role": "user", "content": "Screen activity captions:\n" + lines},
             ]
+            # llm_complete 签名是 (cfg, messages, retries=4, max_tokens_override=None)。
+            # 旧代码把 300 放第 4 位 → 落到 retries（上游抖动时重试 300 次），
+            # 且 token 预算用默认 900。改为显式关键字传参。
             out = await asyncio.to_thread(
-                ab.llm_complete, cfg, msgs, 300)
+                ab.llm_complete, cfg, msgs, max_tokens_override=300)
             out = (out or "").strip()
             added = 0
             if out:

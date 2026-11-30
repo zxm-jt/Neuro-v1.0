@@ -870,6 +870,13 @@ def session_end(messages):
     print(f"[memory] 本轮留 {n} 条印象；视觉临时清理 {n_visual_removed} 条；"
           f"当前共 {kept} 条（上限 {MAX_FRAGMENTS}）", flush=True)
     try:
+        # reflect() 生成 reflection_insights.json，form_habits() 的打扰节律分支
+        # 正好读它。不先调 reflect()，负反馈到习惯这条链永远空转。顺序不能反。
+        try:
+            import reflection as _rf
+            _rf.reflect()
+        except Exception:
+            pass
         import consolidation as _co
         _co.form_habits()
         _co.generate_tomorrow()
