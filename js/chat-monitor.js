@@ -78,7 +78,7 @@ function readLines(file, filter) {
 function lastSessionMarkIndex(lines) {
     for (let i = lines.length - 1; i >= 0; i--) {
         if (SESSION_MARK_RE.test(lines[i])) {
-            if (i >= lines.length - 1) continue
+            if (i >= lines.length - 1) continue   
             return i
         }
     }
@@ -163,7 +163,7 @@ class ChatMonitor {
         this.win = null
         this.timer = null
         this.protect = opts.protect !== false
-        this.alwaysOnTop = opts.alwaysOnTop === true
+        this.alwaysOnTop = opts.alwaysOnTop === true   
         this.backendUrl = opts.backendUrl || 'http://127.0.0.1:6006/v1/vision/status'
         this.onClose = opts.onClose || null
         this.getExitLines = opts.getExitLines || null
@@ -172,15 +172,15 @@ class ChatMonitor {
         this._shellWindow = null
         this._termListeners = new Set()
         ChatMonitor._instance = this
-        this._sysSnapshot = null
+        this._sysSnapshot = null       
         this._sysSnapshotTime = 0
         this._browserTabs = { detected: false, browser: '', tabs: [], hint: '' }
         this._browserTabsTime = 0
-        this._sysRefreshing = false
-        this._browserRefreshing = false
-        this._tickBusy = false
+        this._sysRefreshing = false    
+        this._browserRefreshing = false 
+        this._tickBusy = false          
         this._registerTerminalIpc()
-        this._registerControlIpc()     // 进程/应用管理控制
+        this._registerControlIpc()     
     }
 
     static addTermListener(win) {
@@ -373,7 +373,7 @@ class ChatMonitor {
                 const entries = fs.readdirSync(target, { withFileTypes: true })
                 const dirs = [], files = []
                 for (const en of entries) {
-                    if (en.name.startsWith('.')) continue
+                    if (en.name.startsWith('.')) continue          
                     try {
                         if (en.isDirectory()) dirs.push(en.name)
                         else files.push(en.name)
@@ -466,7 +466,6 @@ class ChatMonitor {
                     text = buf.toString('utf8')
                     if (text.indexOf('\uFFFD') >= 0) text = buf.toString('latin1')
                 }
-                // 前端显示安全：限制行数，超长截断并提示
                 return { ok: true, name: nm, text }
             } catch (e) {
                 return { ok: false, error: (e && e.message) || '读取失败' }
@@ -554,7 +553,6 @@ class ChatMonitor {
         ipcMain.handle('sys:launch', async (_e, target) => {
             if (!target) return { ok: false, error: '空目标' }
             try {
-                // target 可能是路径 / exe 名 / URL / shell 命令
                 if (/^https?:\/\//i.test(target)) {
                     const { shell } = require('electron')
                     await shell.openExternal(target)
@@ -582,7 +580,6 @@ class ChatMonitor {
         })
     }
 
-    // 把终端输出推给【所属窗口 + 所有订阅窗口】（防止窗口已关时还在广播）
     _pushTermData(text) {
         const w = this._shellWindow
         if (w && !w.isDestroyed()) {
@@ -612,7 +609,6 @@ class ChatMonitor {
         if (this._shell && this._shell.exitCode !== null) this._shell = null
     }
 
-    // 窗口关闭时带走 shell，避免孤儿 PowerShell 进程
     _cleanupShell() {
         const sh = this._shell
         if (sh && sh.exitCode === null) {
@@ -659,11 +655,6 @@ class ChatMonitor {
                 }
             }
         })
-        try {
-            if (this.protect && typeof win.setContentProtection === 'function') {
-                win.setContentProtection(true)
-            }
-        } catch (e) {   }
         win.setMenu(null)
         const htmlFile = _writeConsoleHtml()
         if (htmlFile) {

@@ -45,11 +45,9 @@ src = pe if "EXAMPLE DIALOGUES" in pe else sp
 
 print("[1] 能从示例对话里抽出示例回复")
 ex = er.extract_example_replies(src)
-# 【2026-11-05 更新】示例由 25 组精简为 5 组（用户要求"精简人格"，示例只作"形状"参考）。
 # 5 组里部分是纯表情轮次（剥标签后无台词），故台词库 >= 3 即为正常。
 ck("抽出 >= 3 条示例", len(ex) >= 3, f"实际 {len(ex)}")
 ck("示例不含'cmd:'行（只取 Neuro 的回复）", not any("cmd:" in e for e in ex))
-# 【2026-11-01 改动】旧断言是"每条都 > 25 字符"—— 那是因为旧示例全是长句。
 # 新提示词的示例【刻意很短】（"I know."、"Okay."），一半只有一两个词。
 # 复读检测最该盯的就是短句（长句模型记不住原样，短句它会照抄），
 # 所以门槛从 25 降到 12，让短句也能进比对库。
@@ -63,7 +61,6 @@ if ex:
 
 print("\n[2] 复读能被发现")
 if ex:
-    # 【2026-11-06】显式传入示例库：check_reuse() 不带 examples 时会去
     # import neuro_server 取缓存，而测试用的 python 没装 numpy → 返回空库。
     # 这里测的是"检测器本身"，不该依赖后端运行时环境。
     reused, sim, hit = er.check_reuse(ex[0], ex)
@@ -92,7 +89,6 @@ ck("无示例时全部放行", er.check_reuse("x" * 40, examples=[])[0] is False
 
 print("\n[5] 软拦截：用户输入撞上示例 → 该示例被挖掉")
 pairs = er.extract_example_pairs(src)
-# 【2026-11-05 同步】人格精简后示例块由 25 组收敛到 5 组（用户要求精简），
 # 这里与 [3] 的 ">= 3 条" 保持一致，不再要求旧版的 >= 15 对。
 ck("能抽出成对的 (cmd, reply)", len(pairs) >= 3, f"实际 {len(pairs)}")
 if pairs:
@@ -102,7 +98,6 @@ if pairs:
     new_sp, ok = er.strip_example_from_prompt(src, cmd)
     ck("挖掉成功", ok)
     ck("挖掉后该台词不在 prompt 里", cmd[:30] not in new_sp)
-    # 【2026-11-01 改动】旧断言拿【回复条数】跟【cmd/回复对数】比 ——
     # 两者本来就不是一回事：有些示例是纯表情轮次（剥掉标签后没有台词），
     # 不进回复库。正确比法：跟挖之前的回复条数比，最多少一条。
     ck("挖掉后其它示例还在", len(er.extract_example_replies(new_sp)) >= len(ex) - 1,
@@ -128,7 +123,6 @@ ck("llm_complete 有 max_tokens_override 参数",
    "def llm_complete(cfg, messages, retries=4, max_tokens_override=None)" in ab)
 ck("非流式路径也做了示例软拦截",
    ab.count("find_colliding_example") >= 2)
-# 【2026-11-21】示例已从 system_prompt 拆到前端单独注入的一段 system。
 # 所以软拦截必须遍历所有 system 段；只看第一条 = 永远扫不到示例 = 闸门失效。
 ck("软拦截遍历所有 system 段（不只看第一条）",
    "for _m in msgs:" in ab and "_sys_msg = _m" not in ab)

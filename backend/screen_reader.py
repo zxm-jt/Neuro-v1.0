@@ -4,8 +4,8 @@ import os
 import re
 import time
 
-MAX_NODES = 500          # 单次遍历节点上限，防某些应用树太大拖死
-MAX_CHARS = 1200         # 抽到的文本上限，喂给 LLM 足够，也不烧 token
+MAX_NODES = 500
+MAX_CHARS = 1200
 DEEP_DEPTH = 7
 BUDGET_S = 1.2
 
@@ -22,7 +22,43 @@ _OCR_LOCK = None
 _OCR_ENGINE = None
 _OCR_TRIED = False
 _OCR_BUSY = False
-_OCR_CACHE = {"hwnd": 0, "title": "", "text": "", "ts": 0.0}
+_OCR_CACHE = {"hwnd": 0, "title": "", "text": "", "ts": 0.0, "boxes": [], "rect": None}
+
+
+def _ocr_extract_boxes(res, scale=(1.0, 1.0)):
+    """从 rapidocr 结果里抠出 (text, x0,y0,x1,y1)。"""
+    sx, sy = float(scale[0] or 1.0), float(scale[1] or 1.0)
+    out = []
+    try:
+        boxes = getattr(res, "boxes", None)
+        txts = getattr(res, "txts", None) or []
+        if boxes is not None and len(boxes) == len(txts):
+            for t, b in zip(txts, boxes):
+                t = str(getattr(t, "text", t) or "").strip()
+                pts = getattr(b, "tolist", lambda: b)()
+                xs = [float(p[0]) for p in pts]
+                ys = [float(p[1]) for p in pts]
+                if t and xs:
+                    out.append({"text": t[:60],
+                                "x0": min(xs) * sx, "y0": min(ys) * sy,
+                                "x1": max(xs) * sx, "y1": max(ys) * sy})
+            return out
+        rows = getattr(res, "res", None) or []
+        for row in rows:
+            try:
+                pts, t = row[0], row[1]
+                t = str(t or "").strip()
+                xs = [float(p[0]) for p in pts]
+                ys = [float(p[1]) for p in pts]
+                if t and xs:
+                    out.append({"text": t[:60],
+                                "x0": min(xs) * sx, "y0": min(ys) * sy,
+                                "x1": max(xs) * sx, "y1": max(ys) * sy})
+            except Exception:
+                continue
+        return out
+    except Exception:
+        return out
 
 
 def _lock():
@@ -34,7 +70,7 @@ def _lock():
 
 
 def ocr_available():
-
+    """装了 rapidocr 才算可用。不 import 引擎本体，避免几百毫秒的加载。"""
     try:
         import importlib.util
         return importlib.util.find_spec("rapidocr") is not None
@@ -43,7 +79,7 @@ def ocr_available():
 
 
 def _ocr_engine():
-
+    """懒加载单例。失败一次就不再重试（否则每帧都要白等一次导入异常）。"""
     global _OCR_ENGINE, _OCR_TRIED
     if _OCR_ENGINE is not None or _OCR_TRIED:
         return _OCR_ENGINE
@@ -63,7 +99,7 @@ def _ocr_engine():
 
 
 def _grab_window(hwnd):
-
+    """只截前台窗口那块区域。整屏截会把背后的窗口也算进去，白烧算力。"""
     from PIL import ImageGrab
     try:
         import win32gui
@@ -79,21 +115,32 @@ def _grab_window(hwnd):
 
 
 def _ocr_once(hwnd):
+    """OCR 一帧。返回 (text, boxes, rect)；boxes 已换算成屏幕像素。"""
     eng = _ocr_engine()
     if eng is None:
-        return ""
+        return "", [], None
+    rect = None
+    try:
+        import win32gui
+        l, t, r, b = win32gui.GetWindowRect(hwnd)
+        rect = (int(l), int(t), int(r), int(b))
+    except Exception:
+        rect = None
     img = _grab_window(hwnd)
     if img is None:
-        return ""
+        return "", [], rect
     w, h = img.size
+    sx = sy = 1.0
     if max(w, h) > OCR_MAX_SIDE:
         s = OCR_MAX_SIDE / float(max(w, h))
         img = img.resize((max(1, int(w * s)), max(1, int(h * s))))
+        sx = w / float(img.size[0])
+        sy = h / float(img.size[1])
     res = eng(img)
     txts = getattr(res, "txts", None) or []
     out, seen, total = [], set(), 0
     for s in txts:
-        s = (s or "").strip()
+        s = str(getattr(s, "text", s) or "").strip()
         if len(s) < 2 or s in seen or _junk(s):
             continue
         seen.add(s)
@@ -101,20 +148,31 @@ def _ocr_once(hwnd):
         total += len(s) + 1
         if total >= OCR_MAX_CHARS:
             break
-    return " | ".join(out)[:OCR_MAX_CHARS]
+    boxes = _ocr_extract_boxes(res, (sx, sy))
+    if rect is not None and boxes:
+        l0, t0 = rect[0], rect[1]
+        for b in boxes:
+            b["x0"] += l0
+            b["x1"] += l0
+            b["y0"] += t0
+            b["y1"] += t0
+    else:
+        boxes = []
+    return " | ".join(out)[:OCR_MAX_CHARS], boxes, rect
 
 
 def _ocr_refresh(hwnd, title):
-
+    """后台线程：跑一次 OCR 并写缓存。同一时刻只允许一个在跑。"""
     global _OCR_BUSY
     with _lock():
         if _OCR_BUSY:
             return
         _OCR_BUSY = True
     try:
-        text = _ocr_once(hwnd)
+        text, boxes, rect = _ocr_once(hwnd)
         _OCR_CACHE.update({"hwnd": int(hwnd or 0), "title": title or "",
-                           "text": text or "", "ts": time.time()})
+                           "text": text or "", "ts": time.time(),
+                           "boxes": boxes or [], "rect": rect})
     except Exception as e:
         print(f"[screen_reader] OCR 失败: {e}", flush=True)
     finally:
@@ -123,7 +181,7 @@ def _ocr_refresh(hwnd, title):
 
 
 def ocr_text(hwnd=None, title=""):
-
+    """拿 OCR 文本（缓存的）。"""
     hwnd = int(hwnd or 0)
     c = _OCR_CACHE
     fresh = (c["text"] and c["hwnd"] == hwnd
@@ -131,7 +189,6 @@ def ocr_text(hwnd=None, title=""):
     if fresh:
         return c["text"]
     if ocr_available():
-        # 过期或换窗口了 → 后台补一次（限频，避免狂刷）
         if (time.time() - c["ts"]) >= _ocr_interval_s() or c["hwnd"] != hwnd:
             try:
                 import threading
@@ -143,7 +200,7 @@ def ocr_text(hwnd=None, title=""):
 
 
 def _process_name(hwnd):
-
+    """窗口 → 进程名（chrome.exe 这类），比标题稳定，用来判断"在干什么"。"""
     try:
         import ctypes
         from ctypes import wintypes
@@ -171,7 +228,7 @@ def _process_name(hwnd):
 
 
 def foreground_info():
-
+    """前台窗口的基本信息（毫秒级，不依赖 UIA）。"""
     out = {"title": "", "process": "", "hwnd": 0}
     try:
         import win32gui
@@ -186,7 +243,7 @@ def foreground_info():
 
 
 def _junk(s):
-
+    """过滤掉不是"内容"的字符串（URL、路径、token、超长串）。"""
     if not s:
         return True
     if "://" in s or s.startswith("file:"):
@@ -210,7 +267,7 @@ _CHROME_WORDS = {
 
 
 def _is_chrome(s):
-
+    """这条字符串是不是纯界面零件（菜单项 / 按钮 / 栏位名）。"""
     t = s.strip()
     if t in _CHROME_WORDS or _CHROME_RE.match(t):
         return True
@@ -218,7 +275,7 @@ def _is_chrome(s):
 
 
 def _meaningful_len(text):
-
+    """有效内容字数：去掉菜单/按钮/栏位名之后还剩多少字。"""
     if not text:
         return 0
     total = 0
@@ -230,7 +287,7 @@ def _meaningful_len(text):
 
 
 def uia_text(max_chars=MAX_CHARS, budget_s=BUDGET_S, hwnd=None):
-
+    """从前台（或指定）窗口的 UI Automation 树里抽文字。"""
     try:
         import uiautomation as auto
     except Exception:
@@ -287,8 +344,184 @@ def uia_text(max_chars=MAX_CHARS, budget_s=BUDGET_S, hwnd=None):
     return text[:max_chars]
 
 
-def observe(max_chars=MAX_CHARS, use_ocr=None):
+def uia_locate(query, max_hits=5, hwnd=None):
+    """按文字找 UIA 控件，返回屏幕坐标（逻辑像素）。"""
+    try:
+        import uiautomation as auto
+    except Exception:
+        return []
+    try:
+        auto.SetGlobalSearchTimeout(0.5)
+    except Exception:
+        pass
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    hits = []
+    t0 = time.time()
 
+    def consider(ctrl, depth):
+        if len(hits) >= max_hits or time.time() - t0 > 0.8:
+            return
+        try:
+            name = (ctrl.Name or "").strip()
+        except Exception:
+            name = ""
+        if name and q in name.lower() and not _junk(name):
+            try:
+                r = ctrl.BoundingRectangle
+                w, h = int(r.right - r.left), int(r.bottom - r.top)
+                if w > 0 and h > 0 and w < 4000 and h < 4000:
+                    hits.append({
+                        "text": name[:60],
+                        "x": int(r.left + w // 2),
+                        "y": int(r.top + h // 2),
+                        "w": w, "h": h,
+                        "type": str(getattr(ctrl, "ControlTypeName", "") or ""),
+                    })
+            except Exception:
+                pass
+        if depth >= DEEP_DEPTH:
+            return
+        try:
+            children = ctrl.GetChildren()
+        except Exception:
+            children = []
+        for c in children:
+            if len(hits) >= max_hits or time.time() - t0 > 0.8:
+                return
+            consider(c, depth + 1)
+
+    try:
+        root = auto.ControlFromHandle(hwnd) if hwnd else auto.GetForegroundControl()
+        if root:
+            consider(root, 0)
+    except Exception:
+        pass
+    return hits
+
+
+def uia_locate_text(query, max_hits=5, hwnd=None):
+    """uia_locate 的自然语言包装（给 LLM 的工具用）。"""
+    hits = uia_locate(query, max_hits=max_hits, hwnd=hwnd)
+    if not hits:
+        return f"没找到文字含「{query}」的控件。"
+    lines = [f"“{h['text']}”中心坐标 ({h['x']},{h['y']}) 尺寸 {h['w']}x{h['h']}"
+             for h in hits]
+    return "找到 " + str(len(hits)) + " 个：" + "；".join(lines)
+
+
+def read_elements(max_hits=40, hwnd=None, use_ocr=None) -> dict:
+    """一次读出「文字在哪」——文字和图像坐标绑在一起。"""
+    import ctypes
+    elements = []
+    sources = []
+    raw_parts = []
+    seen = set()
+
+    try:
+        import uiautomation as auto
+        try:
+            auto.SetGlobalSearchTimeout(0.6)
+        except Exception:
+            pass
+        root = auto.ControlFromHandle(hwnd) if hwnd else auto.GetForegroundControl()
+        t0 = time.time()
+        collected = 0
+
+        def walk(ctrl, depth):
+            nonlocal collected
+            if collected >= max_hits or time.time() - t0 > 0.9:
+                return
+            try:
+                name = (ctrl.Name or "").strip()
+            except Exception:
+                name = ""
+            if name and not _junk(name) and _meaningful_len(name) >= 1:
+                try:
+                    r = ctrl.BoundingRectangle
+                    if r and r.right > r.left and r.bottom > r.top:
+                        key = (name[:40], int(r.left), int(r.top))
+                        if key not in seen:
+                            seen.add(key)
+                            elements.append({
+                                "text": name[:80],
+                                "rect": [int(r.left), int(r.top), int(r.right), int(r.bottom)],
+                                "source": "uia",
+                                "role": str(getattr(ctrl, "ControlTypeName", "") or ""),
+                            })
+                            raw_parts.append(name[:80])
+                            collected += 1
+                except Exception:
+                    pass
+            if depth >= 5:
+                return
+            try:
+                children = ctrl.GetChildren()
+            except Exception:
+                children = []
+            for c in children:
+                if collected >= max_hits or time.time() - t0 > 0.9:
+                    return
+                walk(c, depth + 1)
+
+        if root:
+            walk(root, 0)
+            if elements:
+                sources.append("uia")
+    except Exception:
+        pass
+
+    if use_ocr is None:
+        use_ocr = _ocr_enabled()
+    if use_ocr and (not elements or len(elements) < 5):
+        try:
+            target_hwnd = hwnd
+            if not target_hwnd:
+                info = foreground_info()
+                target_hwnd = info.get("hwnd")
+            if target_hwnd:
+                _ocr_refresh(target_hwnd, "")
+                c = _OCR_CACHE
+                for b in (c.get("boxes") or []):
+                    if len(b) < 5:
+                        continue
+                    t, x0, y0, x1, y1 = b[0], int(b[1]), int(b[2]), int(b[3]), int(b[4])
+                    t = (t or "").strip()
+                    if not t:
+                        continue
+                    key = (t[:40], x0, y0)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    elements.append({
+                        "text": t[:80],
+                        "rect": [x0, y0, x1, y1],
+                        "source": "ocr",
+                        "role": "text",
+                    })
+                    raw_parts.append(t[:80])
+                if any(e["source"] == "ocr" for e in elements):
+                    sources.append("ocr")
+        except Exception:
+            pass
+
+    try:
+        user32 = ctypes.windll.user32
+        sw, sh = int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
+    except Exception:
+        sw, sh = 1920, 1080
+
+    return {
+        "elements": elements[:max_hits],
+        "image_size": [sw, sh],
+        "raw_text": " | ".join(raw_parts)[:4000],
+        "sources": sources,
+    }
+
+
+def observe(max_chars=MAX_CHARS, use_ocr=None):
+    """一次完整观察：前台程序 + 标题 + 窗口内文字。"""
     info = foreground_info()
     info["text"] = uia_text(max_chars=max_chars) if info.get("hwnd") else ""
     info["ocr"] = False
@@ -311,7 +544,7 @@ def observe(max_chars=MAX_CHARS, use_ocr=None):
 
 
 def _cfg_free():
-
+    """读 config.json 的 vision.free 段（带 mtime 缓存，改配置不用重启）。"""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config.json")
     global _CFG_MT, _CFG_FREE
     try:
@@ -343,16 +576,47 @@ def _ocr_interval_s():
         return OCR_INTERVAL_S
 
 
-def to_sentence_prompt(obs):
+def ocr_anchors(max_items: int = 6):
+    """OCR 文字的位置锚点：[{"text":..., "anchor":"格(12,30)"}, ...]。"""
+    c = _OCR_CACHE
+    if not c.get("boxes") or (time.time() - float(c.get("ts") or 0)) > OCR_FRESH_S:
+        return []
+    try:
+        import spatial_map
+    except Exception:
+        return []
+    out = []
+    for b in c["boxes"][:max_items]:
+        try:
+            anchor = spatial_map.describe_box(b["x0"], b["y0"], b["x1"], b["y1"])
+            out.append({"text": b["text"], "anchor": anchor})
+        except Exception:
+            continue
+    return out
 
+
+def to_sentence_prompt(obs):
+    """把观察结果拼成给文本大脑的一句话（它只认文字）。"""
     app = obs.get("process") or "未知程序"
     title = obs.get("title") or ""
     text = (obs.get("text") or "").strip()
     if not title and not text:
         return ""
     parts = [f"前台程序: {app}", f"窗口标题: {title}"]
+    ts = obs.get("ts")
+    if ts:
+        age = max(0.0, time.time() - float(ts))
+        if age >= 3.0:
+            parts.append(f"[观察于 {age:.0f}s 前，画面可能已变化]")
     if text:
         parts.append(f"窗口内可见文字: {text}")
+    try:
+        anchors = ocr_anchors(6)
+        if anchors:
+            loc = "；".join(f"“{a['text']}”@{a['anchor']}" for a in anchors)
+            parts.append(f"文字位置（视网膜格坐标）: {loc}")
+    except Exception:
+        pass
     return "\n".join(parts)
 
 

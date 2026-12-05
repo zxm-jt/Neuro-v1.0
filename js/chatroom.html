@@ -1,8 +1,16 @@
 <!doctype html>
 <meta charset="utf-8">
 
-<style>
-  * { box-sizing: border-box; margin:0; padding:0; }
+
+
+
+
+
+
+
+
+
+<style>  * { box-sizing: border-box; margin:0; padding:0; }
 
   ::-webkit-scrollbar { width:0; height:0; display:none; }
   ::-webkit-scrollbar-track { background:transparent; }
@@ -241,6 +249,10 @@
   .msg.neuro { border-left-color:#3a4a4a; color:#7a8a8a; }
 
   .msg.neuro.hold { opacity:.18; border-left-color:#232f2f; }
+
+  .msg.neuro.unsaid { color:#5c6675; font-style:italic; border-left-color:#3a3a4a;
+                      border-left-style:dashed; }
+  .msg.neuro.partial { color:#8a8270; border-left-color:#6a5a3a; }
   .msg.sys  { border-left-color:#2a3a3a; color:#5a6a8a; }
   .msg.desktop { border-left-color:#5a6a8a; color:#8898b8; }
   .msg.vision { border-left-color:#3f538e; color:#6a7ab0; }
@@ -305,13 +317,13 @@
   @keyframes blink { 0%,100% { opacity:1 } 50% { opacity:0 } }
 </style>
 
-<style>
 
-  #brainbtn { font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
+<style>  #brainbtn { font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
     letter-spacing:1.5px; color:#4a5a5a; background:transparent; border:none;
     padding:5px 10px; cursor:pointer; }
   #brainbtn:hover { color:#8898b8; }
   #brainbtn.on { color:#a8c8ff; }
+  #agent-cursor-btn.off { color:#a05a5a; }
 
   .brainviz {
     position:fixed; left:60%; top:40%; width:340px; margin-left:-170px; margin-top:-170px;
@@ -341,9 +353,12 @@
     font:9px/1.4 Consolas,monospace; color:#5f6f8f; }
   .brainviz .bf b { color:#8fa8d8; font-weight:500; }
   .brainviz .bf .off { color:#7a4a4a; }
+
 </style>
 
+
 <div id="bgimg"></div>
+
 
 <div id="titlehot"></div>
 <div id="titlebar">
@@ -377,7 +392,7 @@
 </div>
 
 <div class="roombar">
-
+  
   <div class="persona">
     <span class="lbl">PERSONA</span>
     <input id="persona" type="number" min="0" max="1" step="0.05" value="0.85">
@@ -385,13 +400,18 @@
   </div>
   <div class="bgwrap">
     <button id="brainbtn" title="显示/隐藏她的脑放电">BRAIN</button>
+    <button class="bgbtn" id="agent-cursor-btn" title="开关 Neuro 的鼠标键盘（Ctrl+Shift+M）">MOUSE: ON</button>
     <button class="bgbtn" id="bgpick">BG PICK</button>
     <button class="bgbtn" id="bgclear">BG NONE</button>
     <button class="close" id="close">CLOSE NEURO</button>
   </div>
 </div>
 
+
+
+
 <button class="hide" id="hide" title="隐藏/显示">HIDE</button>
+
 
 <div class="brainviz" id="brainviz">
   <div class="bh">
@@ -409,8 +429,13 @@
   <div class="bresize" id="brainviz-resize"></div>
 </div>
 
-<div class="stage">
 
+
+
+
+
+<div class="stage">
+  
   <div class="slot-fs">
     <div class="fshead">
       <span class="fs-path" id="fspath">--</span>
@@ -421,7 +446,7 @@
       <button class="fsbtn" id="fsnew">+</button>
     </div>
     <div class="fsbody" id="fsbody"></div>
-
+    
     <div class="fspreview" id="fspreview">
       <div class="fshead">
         <span class="fs-path" id="fspreview-path">--</span>
@@ -431,18 +456,22 @@
     </div>
   </div>
 
+  
   <div class="panel slot-chat">
     <div class="cap">Conversation
       <button class="xlate" id="xlate" title="用鼠标圈选字幕里的几个词（可只选一个词），点此按钮，这几个词就地变成译文">译</button>
       <button class="xlate" id="xshow" title="显示原文：清除所有翻译，恢复字幕原始内容">原文</button>
     </div>
-
+    
     <div class="xlateresult" id="xlateresult" style="display:none"></div>
     <div class="chatbody" id="chat"></div>
+    
+
 
     <div class="exitbody" id="exitlog"></div>
   </div>
 
+  
   <div class="panel term">
     <div class="cap">POWER TERMINAL
       <button class="modebtn on" id="mode-ps">PS</button>
@@ -464,8 +493,7 @@
   </div>
 </div>
 
-<script>
-function tick() {
+<script>function tick() {
   var d = new Date();
   var p = function(n){ return (n < 10 ? '0' : '') + n; };
   document.getElementById('clock').textContent =
@@ -508,7 +536,7 @@ function lineClass(s){
       if (acc.indexOf(needle) >= 0) return { s: s, e: s };
       for (var e = s + 1; e < arr.length; e++){
         var t = textOf(arr[e]);
-        if (!t) continue;
+        if (!t) continue;                    
         acc = acc + ' ' + t;
         if (acc.indexOf(needle) >= 0) return { s: s, e: e };
       }
@@ -545,7 +573,6 @@ function lineClass(s){
     var ei = Math.min(Math.max(endIdx, startIdx), lines.length - 1);
     var needle = collapse(sel), dst = collapse(translated);
     if (!needle || !dst) return false;
-    // 依次尝试 raw / bare 两种文本形态（与 locate 的匹配路径一致）
     var modes = [collapse, bare];
     for (var mi = 0; mi < modes.length; mi++){
       var textOf = modes[mi], segs = [], ranges = [], cursor = 0;
@@ -553,7 +580,7 @@ function lineClass(s){
         var t = textOf(lines[startIdx + k]);
         segs.push(t);
         ranges.push({ a: cursor, b: cursor + t.length });
-        cursor += t.length + 1;
+        cursor += t.length + 1;              
       }
       var joined = segs.join(' ');
       var pos = joined.indexOf(needle);
@@ -563,17 +590,17 @@ function lineClass(s){
       var out = [];
       for (var n = 0; n < segs.length; n++){
         var orig = lines[startIdx + n];
-        var pf = (textOf === bare) ? prefixOf(orig) : '';
-        if (n < ss || n > es){ out.push(orig); continue; }
+        var pf = (textOf === bare) ? prefixOf(orig) : '';  
+        if (n < ss || n > es){ out.push(orig); continue; } 
         if (ss === es){
           out.push(pf + segs[n].slice(0, pos - ranges[n].a) + dst
                    + segs[n].slice(endPos - ranges[n].a));
         } else if (n === ss){
           out.push(pf + segs[n].slice(0, pos - ranges[n].a) + dst);
         } else if (n === es){
-          out.push(segs[n].slice(endPos - ranges[n].a));
+          out.push(segs[n].slice(endPos - ranges[n].a));    
         } else {
-          out.push('');
+          out.push('');                                     
         }
       }
       for (var w = 0; w < out.length; w++) lines[startIdx + w] = out[w];
@@ -608,9 +635,9 @@ function lineClass(s){
     var out = [];
     for (var n = 0; n < segs.length; n++){
       var oa = Math.max(pos, ranges[n].a), ob = Math.min(endPos, ranges[n].b);
-      if (ob <= oa) continue;
+      if (ob <= oa) continue;                         
       var piece = collapse(segs[n].slice(oa - ranges[n].a, ob - ranges[n].a));
-      piece = collapse(piece.replace(PREFIX_RE, ''));
+      piece = collapse(piece.replace(PREFIX_RE, '')); 
       if (piece) out.push({ idx: startIdx + n, text: piece });
     }
     return out;
@@ -644,18 +671,18 @@ function lineClass(s){
 var __sig = {};
 var __paused = false;
 var __userScrolledUp = false;
-var __lastAtBottom = true;
+var __lastAtBottom = true;   
 var __typer = { idx: -1, words: [], body: '', shown: 0, frozen: true, lineSig: '', mode: 'fixed' };
 var __ttsInterruptLock = false;
 var __ttsInterruptLockAt = 0;
 var __ttsLastAt = 0;
 var __ttsEverPlaying = false;
-var __HOLD_MAX_MS = 12000;   // 未播行静默容忍上限：超过则放开闸门（防字幕永久空白）
-var __holdSince = 0;
+var __HOLD_MAX_MS = 12000;   
+var __holdSince = 0;         
 var __holdCursorIdx = -1;
 var __holdCursorAt = 0;
 function __ttsLive(){ return (Date.now() - __ttsLastAt) < __HOLD_MAX_MS; }
-function __ttsGating(){ return __ttsEverPlaying; }
+function __ttsGating(){ return __ttsEverPlaying; }   
 function __holdWatchdog(hasHold){
   if (!hasHold){ __holdSince = 0; return false; }
   var now = Date.now();
@@ -673,9 +700,9 @@ function __splitWords(s) {
   }
   function isCJKPunct(ch) {
     var c = ch.charCodeAt(0);
-    return (c >= 0x3000 && c <= 0x303F)
-        || (c >= 0xFF00 && c <= 0xFF65)
-        || (c >= 0x2010 && c <= 0x2027)
+    return (c >= 0x3000 && c <= 0x303F)   
+        || (c >= 0xFF00 && c <= 0xFF65)   
+        || (c >= 0x2010 && c <= 0x2027)   
         || c === 0x2026;
   }
   while (i < L) {
@@ -688,12 +715,12 @@ function __splitWords(s) {
     }
     var st = i;
     if (isCJK(ch)) {
-      i++;
+      i++;                                 
     } else {
       while (i < L) {
         var c2 = str.charAt(i);
         if (/\s/.test(c2) || isCJK(c2)) break;
-        i++;
+        i++;                               
       }
     }
     var tok = str.slice(st, i);
@@ -763,10 +790,93 @@ function __typerStart(lines, startIdx) {
 function __normSpeech(s){
   return String(s || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
 }
+var __cut = null;   
+function __cutBuild(lines, neuro, lastUserIdx, heardNorm){
+  if (!heardNorm || !heardNorm.length) return null;
+  var spans = [], acc = 0;
+  for (var i = 0; i < neuro.length; i++){
+    if (lastUserIdx >= 0 && neuro[i].idx < lastUserIdx) continue;
+    var nb = __normSpeech(neuro[i].body);
+    if (!nb.length) continue;
+    spans.push({
+      idx: neuro[i].idx,
+      sig: (window.__rawChat && window.__rawChat[neuro[i].idx]) || lines[neuro[i].idx] || '',
+      body: neuro[i].body, start: acc, len: nb.length
+    });
+    acc += nb.length;
+  }
+  if (!spans.length) return null;
+  return { heardLen: heardNorm.length, liveLen: heardNorm.length, heardNorm: heardNorm,
+           spans: spans, at: Date.now(), lastUserIdx: lastUserIdx };
+}
+function __cutLiveLen(){
+  if (!__cut) return 0;
+  return Math.max(__cut.heardLen || 0, __cut.liveLen || 0);
+}
+function __cutSpanOf(i, l){
+  if (!__cut) return null;
+  var raw = (window.__rawChat && window.__rawChat[i]) || l || '';
+  for (var k = 0; k < __cut.spans.length; k++){
+    var sp = __cut.spans[k];
+    if (sp.sig && raw && sp.sig === raw) return sp;
+  }
+  for (var k2 = 0; k2 < __cut.spans.length; k2++){
+    if (__cut.spans[k2].idx === i) return __cut.spans[k2];
+  }
+  return null;
+}
+function __cutStateOf(idx, l){
+  var sp = __cutSpanOf(idx, l);
+  if (!sp) return null;
+  var L = __cutLiveLen();
+  var end = sp.start + sp.len;
+  if (L >= end) return 'full';
+  if (L <= sp.start) return 'unsaid';
+  return 'partial';
+}
+function __cutSpokenPrefix(idx, l){
+  var sp = __cutSpanOf(idx, l);
+  if (!sp) return null;
+  var toks = __tokensOf(sp.body);
+  var shown = __shownByChars(toks, __cutLiveLen() - sp.start);
+  if (shown <= 0) return '';
+  var end = toks[Math.min(shown, toks.length) - 1].e;
+  return String(sp.body || '').slice(0, end);
+}
+function __tryBuildCut(lines, liveText){
+  if (__cut) return __cut;
+  var heardNorm = __normSpeech(liveText);
+  if (!heardNorm.length) return null;
+  var lastUser = -1;
+  for (var _u = lines.length - 1; _u >= 0; _u--){
+    if (__isUserLine(lines[_u])) { lastUser = _u; break; }
+  }
+  var neuro = [];
+  for (var _n = 0; _n < lines.length; _n++){
+    if (/^\[.*\] neuro:/.test(lines[_n])){
+      neuro.push({ idx: _n, body: lines[_n].replace(/^\[.*\] neuro:\s*/, '') });
+    }
+  }
+  var built = __cutBuild(lines, neuro, lastUser, heardNorm);
+  if (!built) return null;
+  __cut = built;
+  var _sp = __cutSpanOf(__typer.idx, __typer.lineSig);
+  if (_sp && __typer.words && __typer.words.length){
+    __typer.shown = __shownByChars(__typer.words, heardNorm.length - _sp.start);
+    if (__typer.shown > __typer.words.length) __typer.shown = __typer.words.length;
+  }
+  __typer.frozen = true;
+  __ttsInterruptLock = true;
+  __ttsInterruptLockAt = Date.now();
+  return __cut;
+}
 var __lastSegToken = 0;
 
 function __applyLiveMirror(tts, lines, neuro, lastUserIdx, playing){
   var liveNorm = __normSpeech(tts && tts.live);
+  if (__cut && __cut.lastUserIdx === lastUserIdx && __cut.heardNorm){
+    liveNorm = __cut.heardNorm + liveNorm;
+  }
   if (!liveNorm.length) return null;
 
   var spans = [], roundNorm = '', acc = 0;
@@ -781,13 +891,14 @@ function __applyLiveMirror(tts, lines, neuro, lastUserIdx, playing){
 
   var L = -1;
   if (liveNorm.length <= roundNorm.length && roundNorm.indexOf(liveNorm) === 0){
-    L = liveNorm.length;
+    L = liveNorm.length;                         
   } else if (liveNorm.length > roundNorm.length && liveNorm.indexOf(roundNorm) === 0){
-    L = roundNorm.length;
+    L = roundNorm.length;                        
   } else {
     var cm = 0, mn = Math.min(liveNorm.length, roundNorm.length);
     while (cm < mn && liveNorm.charCodeAt(cm) === roundNorm.charCodeAt(cm)) cm++;
     if (cm < 4){
+      if (__cut && __cut.lastUserIdx === lastUserIdx) return false;
       if (__typer.mode === 'tts' && __typer.idx >= 0 && !__typer.frozen){
         __typer.shown = __typer.words.length;
         __typer.frozen = true;
@@ -797,11 +908,14 @@ function __applyLiveMirror(tts, lines, neuro, lastUserIdx, playing){
       var first = !__liveMismatch;
       __liveMismatch = true;
       if (__ttsEverPlaying){ __ttsEverPlaying = false; return true; }
-      return first;
+      return first;    
     }
-    L = cm;
+    L = cm;      
   }
   __liveMismatch = false;
+  if (__cut && __cut.lastUserIdx === lastUserIdx){
+    if (L > (__cut.liveLen || 0)) __cut.liveLen = L;
+  }
 
   var cur = spans.length - 1;
   for (var k = 0; k < spans.length; k++){
@@ -839,10 +953,16 @@ function __applyTtsProgress(tts, lines){
       __ttsInterruptLock = true;
       __ttsInterruptLockAt = Date.now();
     }
-    return __progressMoved();
+    if (!__cut && tts.live){
+      __tryBuildCut(lines, tts.live);
+    }
+    return __progressMoved();   
   }
   if (playing || speaking) __quietSince = 0;
   if ((playing || speaking) && !__liveMismatch) __ttsEverPlaying = true;
+  if (__ttsInterruptLock && Number(tts.segToken || 0) && Number(tts.segToken || 0) !== __lastSegToken && (playing || speaking)) {
+    __ttsInterruptLock = false;
+  }
   if (__ttsInterruptLock && (Date.now() - (__ttsInterruptLockAt || 0) > 8000)) {
     __ttsInterruptLock = false;
   }
@@ -869,18 +989,19 @@ function __applyTtsProgress(tts, lines){
 
   if (!speaking && !playing){
     if (!__quietSince) __quietSince = Date.now();
+    if (__cut) return false;
     if (__typer.mode === 'tts' && __typer.idx >= 0 && !__typer.frozen
         && __typer.idx < lines.length){
       __typer.shown = __typer.words.length;
       __typer.frozen = true;
       __typer.pendingRender = false;
-      return __progressMoved();
+      return __progressMoved();   
     }
     if (__ttsEverPlaying && (Date.now() - __quietSince) > 1500){
       __ttsEverPlaying = false;
       return true;
     }
-    return false;
+    return false;   
   }
   var frac = Math.min(1, Math.max(0, Number(tts.frac) || 0));
   var segToken = Number(tts.segToken || 0);
@@ -895,7 +1016,7 @@ function __applyTtsProgress(tts, lines){
         __typer.frozen = true;
       }
       var base = (__typer.idx >= 0) ? __typer.idx : -1;
-      if (lastUserIdx > base) base = lastUserIdx;
+      if (lastUserIdx > base) base = lastUserIdx;   
       for (var q = 0; q < neuro.length; q++){
         if (neuro[q].idx > base){ target = neuro[q]; break; }
       }
@@ -906,7 +1027,6 @@ function __applyTtsProgress(tts, lines){
       }
     }
   } else {
-    // ---- 兼容兜底：无 segToken 时沿用旧的 seg 文本模糊匹配 ----
     var seg = String(tts.seg || '');
     var ns = __normSpeech(seg);
     if (ns.length >= 2){
@@ -926,7 +1046,7 @@ function __applyTtsProgress(tts, lines){
     }
     if (!target){
       var base2 = (__typer.idx >= 0) ? __typer.idx : -1;
-      if (lastUserIdx > base2) base2 = lastUserIdx;  // 护栏：同一条兜底路径
+      if (lastUserIdx > base2) base2 = lastUserIdx;  
       for (var q2 = 0; q2 < neuro.length; q2++){
         if (neuro[q2].idx > base2){ target = neuro[q2]; break; }
       }
@@ -934,7 +1054,7 @@ function __applyTtsProgress(tts, lines){
   }
   var live = String(tts.live || '');
   var liveNorm = live ? __normSpeech(live) : '';
-  var liveInRow = -1;
+  var liveInRow = -1;   
   if (!target && liveNorm){
     var accN = '';
     for (var _lv = 0; _lv < neuro.length; _lv++){
@@ -953,7 +1073,7 @@ function __applyTtsProgress(tts, lines){
     var _preN = '';
     for (var _pv = 0; _pv < neuro.length; _pv++){
       if (neuro[_pv].idx >= target.idx) break;
-      if (lastUserIdx >= 0 && neuro[_pv].idx < lastUserIdx) continue;
+      if (lastUserIdx >= 0 && neuro[_pv].idx < lastUserIdx) continue;  
       var _pb = __normSpeech(neuro[_pv].body);
       if (_pb) _preN += _pb;
     }
@@ -976,7 +1096,7 @@ function __applyTtsProgress(tts, lines){
     shown = __shownByCharFrac(words, frac);
   }
   var sameLine = (__typer.idx === target.idx && __typer.mode === 'tts'
-                  && __typer.body === target.body);   // 行号会跨轮复用，必须比文本
+                  && __typer.body === target.body);   
   if (sameLine && shown < __typer.shown) shown = __typer.shown;
   var frozen = (shown >= words.length);
   if (sameLine && __typer.shown === shown && __typer.frozen === frozen) return false;
@@ -998,18 +1118,27 @@ function __typingText(){
 function __isUserLine(s){ return /^\[.*\]\s*(?:cmd|user):/.test(String(s || '')); }
 function __lineMode(l, i, gating, lastUser){
   if (lineClass(l) !== 'neuro') return 'full';
+  var _cs = __cutStateOf(i, l);
+  if (_cs){
+    if (_cs === 'full') return 'full';
+    if (_cs === 'unsaid') return 'hold';
+    return (__typer.idx === i && !__typer.frozen && __typer.mode === 'tts')
+      ? 'typing' : 'cut';
+  }
   if (!gating) {
     if (i === __typer.idx && !__typer.frozen && __typer.mode === 'fixed')
       return 'typing';
     if (__typer.mode === 'tts' && __typer.idx >= 0 && i > __typer.idx)
       return 'hold';
+    if (window.__neuroTts && lastUser >= 0 && i > lastUser && i > __typer.idx)
+      return 'hold';
     return 'full';
   }
   if (lastUser >= 0 && i < lastUser) return 'full';
-  if (__typer.idx < 0) return 'hold';
-  if (i < __typer.idx) return 'full';
+  if (__typer.idx < 0) return 'hold';        
+  if (i < __typer.idx) return 'full';        
   if (i === __typer.idx) return __typer.frozen ? 'full' : 'typing';
-  return 'hold';
+  return 'hold';                             
 }
 function paint(el, lines, key){
   var _sel = hasSelection();
@@ -1025,13 +1154,13 @@ function paint(el, lines, key){
     }
     var _hasUnplayed = (_lastNeuro >= 0) &&
       ((__typer.idx < 0) || (_lastNeuro > __typer.idx));
-    if (__holdWatchdog(_hasUnplayed)) {
-      __ttsEverPlaying = false;
+    if (!__cut && __holdWatchdog(_hasUnplayed)) {
+      __ttsEverPlaying = false;    
       gating = false;
     }
   }
 
-  if (gating && _hasUnplayed) {
+  if (gating && _hasUnplayed && !__cut) {
     var _now = Date.now();
     if (!__holdCursorAt || __typer.idx !== __holdCursorIdx) {
       __holdCursorIdx = __typer.idx;
@@ -1042,7 +1171,7 @@ function paint(el, lines, key){
         __holdCursorAt = 0;
         __holdCursorIdx = -1;
         __ttsEverPlaying = false;
-        __lastProgressTs = 0;
+        __lastProgressTs = 0;      
         __lastEffectiveProgressAt = 0;
         gating = false;
       }
@@ -1054,7 +1183,14 @@ function paint(el, lines, key){
 
   if (key === 'chat' && contentChanged && !gating) {
     var ttsActive = (__typer.mode === 'tts' && !__typer.frozen);
-    if (!ttsActive) {
+    var _bridgeHolds = false;
+    if (!ttsActive && window.__neuroTts) {
+      for (var _bh = 0; _bh < lines.length; _bh++) {
+        if (lastUserIdx >= 0 && _bh > lastUserIdx
+            && /^\[.*\] neuro:/.test(lines[_bh] || '')) { _bridgeHolds = true; break; }
+      }
+    }
+    if (!ttsActive && !_bridgeHolds) {
       var oldIdx = (__typer.idx >= 0) ? __typer.idx : -1;
       __typerStart(lines, oldIdx + 1);
     }
@@ -1074,14 +1210,19 @@ function paint(el, lines, key){
     var maxLen = Math.max(oldNodes.length, lines.length);
 
     for (var _i = 0; _i < maxLen; _i++) {
-      var cls = lineClass(lines[_i] || '');
+      var _rawL = (window.__rawChat && window.__rawChat[_i]) || lines[_i] || '';
+      var cls = lineClass(_rawL);
       var mode = modes[_i];
+      var _cutPrefix = (mode === 'cut') ? (__cutSpokenPrefix(_i, _rawL) || '') : null;
       var html;
       if (mode === 'hold') {
         html = '<div class="msg neuro hold">&nbsp;</div>';
       } else if (mode === 'typing') {
         html = '<div class="msg neuro"><span class="typing" id="__typing-live">'
           + esc(__typingText()) + '</span></div>';
+      } else if (mode === 'cut') {
+        html = '<div class="msg neuro partial" title="后半段没有说出口，不显示">'
+          + esc(_cutPrefix) + '</div>';
       } else {
         html = '<div class="msg ' + cls + '">' + esc(lines[_i] || '') + '</div>';
       }
@@ -1092,8 +1233,10 @@ function paint(el, lines, key){
         var newCls = cls === '' ? 'msg' : 'msg ' + cls;
         if (mode === 'hold') newCls = 'msg neuro hold';
         else if (mode === 'typing') newCls = 'msg neuro';
+        else if (mode === 'cut') newCls = 'msg neuro partial';
         var expectText = (mode === 'hold') ? '\u00a0' : (lines[_i] || '');
         if (mode === 'typing') expectText = __typingText();
+        if (mode === 'cut') expectText = _cutPrefix || '';
         if (oldCls === newCls && oldText === expectText && old.__mode === mode) {
           newNodes.push(old);
           continue;
@@ -1129,6 +1272,11 @@ function paint(el, lines, key){
       var t = __typingText();
       if (node.textContent !== t) node.textContent = t;
     }
+    var cutIdx = modes.indexOf('cut');
+    if (cutIdx >= 0 && el.__nodes && el.__nodes[cutIdx]) {
+      var _cp = __cutSpokenPrefix(cutIdx, (window.__rawChat && window.__rawChat[cutIdx]) || lines[cutIdx] || '') || '';
+      if (el.__nodes[cutIdx].textContent !== _cp) el.__nodes[cutIdx].textContent = _cp;
+    }
   }
 
   if (!gating && !_sel && key === 'chat' && !__typer.frozen && modes.indexOf('typing') >= 0) {
@@ -1157,11 +1305,14 @@ window.__render = function(p){
     }
   }
   var lines = p.chat || [];
+  if (!__cut && p && p.tts && p.tts.live){
+    __tryBuildCut(lines, p.tts.live);
+  }
   if (p && p.tts){
     if ((p.tts.playing || p.tts.speaking) && !__ttsEverPlaying) __ttsEverPlaying = true;
     if (!__ttsLive()) __applyTtsProgress(p.tts, lines);
   }
-  window.__rawChat = lines;
+  window.__rawChat = lines;   
   if (typeof window.__applyXlate === 'function') lines = window.__applyXlate(lines);
   window.__lastChat = lines;
   paint(document.getElementById('chat'), lines, 'chat');
@@ -1204,7 +1355,6 @@ function __fallbackCopy(text){
     document.body.removeChild(ta);
   } catch (e) {   }
 }
-// 主进程回显当前拟人程度（did-finish-load 后注入）
 window.__setPersonaValue = function(v){
   var input = document.getElementById('persona');
   if (input) input.value = (v == null ? '' : Number(v).toFixed(2));
@@ -1237,15 +1387,15 @@ function termAppend(text){
     }
   }
   if (!text) return;
-  if (/\x1b\[[0-9;]*[23J]/.test(text)) termOut.innerHTML = '';
+  if (/\x1b\[[0-9;]*[23J]/.test(text)) termOut.innerHTML = '';  
   termOut.insertAdjacentHTML('beforeend', ansiToHtml(text));
-  while (termOut.childNodes.length > TERM_MAX_NODES){
+  while (termOut.childNodes.length > TERM_MAX_NODES){           
     termOut.removeChild(termOut.firstChild);
   }
   termOut.scrollTop = termOut.scrollHeight;
 }
 function ansiToHtml(t){
-  var parts = t.split(/\x1b\[([0-9;]*)m/);
+  var parts = t.split(/\x1b\[([0-9;]*)m/);   
   var html = '', fg = null, bold = false, close = [];
   for (var i = 0; i < parts.length; i++){
     if (i % 2 === 0){ html += esc(parts[i]); continue; }
@@ -1264,7 +1414,7 @@ function ansiToHtml(t){
   while (close.length) html += close.pop();
   return html;
 }
-function termEcho(cmd){
+function termEcho(cmd){   
   var d = document.createElement('span');
   d.className = 't-cmd';
   d.textContent = (__termMode === 'cpp' ? 'CPP> ' : 'PS> ') + cmd;
@@ -1274,7 +1424,6 @@ function termEcho(cmd){
 }
 var __termMode = 'ps';
 var __cppBuf = '';
-// 【作用】把一条终端命令交给共享 PowerShell；不负责回显（由调用方 termEcho 做）。
 function __psWrite(cmd){
   var t = window.__neuroTerm;
   if (!t){ termAppend('[neuro] 终端桥未加载。\r\n'); return; }
@@ -1310,7 +1459,7 @@ function termSubmit(){
 }
 function cppSubmit(cmd){
   if (__cppBuf){
-    if (cmd === ''){
+    if (cmd === ''){                 
       var code = __cppBuf;
       __cppBuf = '';
       termEcho('// CPP 源码 ↓\r\n' + code);
@@ -1319,12 +1468,12 @@ function cppSubmit(cmd){
       else termAppend('[neuro] C++ 桥未加载（preload 缺失）。\r\n');
       return;
     }
-    __cppBuf += '\n' + cmd;
+    __cppBuf += '\n' + cmd;          
     termAppend('  · 已加入 ' + cmd.length + ' 字（空行回车 = 编译）\r\n');
     return;
   }
   if (/^\s*#(include|define|pragma|if|ifdef)/.test(cmd)){
-    __cppBuf = cmd;
+    __cppBuf = cmd;                  
     termAppend('\r\n[neuro] C++ 多行模式：继续输入，空行回车编译。\r\n');
     return;
   }
@@ -1376,7 +1525,6 @@ function __bindMode(){
   window.__setTermMode = setMode;
   psBtn.onclick = function(){ setMode('ps'); };
   cppBtn.onclick = function(){ setMode('cpp'); };
-  // 探测 g++ 可用性（纯展示，不可用也能输入）
   if (window.__neuroCpp){
     window.__neuroCpp.probe().then(function(v){
       if (v) termAppend('[neuro] g++ 已就绪: ' + String(v).slice(0, 40) + '\r\n');
@@ -1384,7 +1532,7 @@ function __bindMode(){
     });
   }
 }
-var __fsPath = '';
+var __fsPath = '';                       
 function fsIcon(name, isDir){
   if (isDir) return '<span class="fs-ic">▸</span>';
   var ext = (name.split('.').pop() || '').toLowerCase();
@@ -1535,8 +1683,8 @@ function __bindDragbar(){
   });
   window.addEventListener('mousemove', function(ev){
     if (!dragging) return;
-    var box = ed.parentElement.getBoundingClientRect();
-    var maxH = Math.max(60, box.height - 44);
+    var box = ed.parentElement.getBoundingClientRect();   
+    var maxH = Math.max(60, box.height - 44);             
     var newH = Math.max(40, Math.min(startH + (ev.clientY - startY), maxH));
     ed.style.flex = 'none';
     ed.style.height = newH + 'px';
@@ -1585,7 +1733,6 @@ function __bindTerm(){
 }
 
 window.__bindControls = function(){
-  // 【PERSONA SET】写入拟人程度（0~1）→ 主进程写回 config.json 并立即生效
   document.getElementById('persona-set').onclick = function(){
     var raw = document.getElementById('persona').value.trim();
     var v = Number(raw);
@@ -1597,7 +1744,6 @@ window.__bindControls = function(){
   document.getElementById('persona').addEventListener('keydown', function(e){
     if (e.key === 'Enter') document.getElementById('persona-set').click();
   });
-  // 【CLOSE NEURO】道别 → 总结记忆 → 退出桌宠（主进程 farewellAndQuit）
   document.getElementById('close').onclick = function(){
     this.textContent = 'GOODBYE...';
     this.disabled = true;
@@ -1631,14 +1777,13 @@ window.__bindControls = function(){
       __titlebar.style.pointerEvents = v ? 'auto' : 'none';
     }
     document.addEventListener('mousemove', function(ev){
-      // 鼠标 Y < 34 显示标题栏；否则，若鼠标不在标题栏矩形内则隐藏
       if (ev.clientY < 34){ setVis(true); return; }
       var r = __titlebar.getBoundingClientRect();
       var over = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
       setVis(over);
     });
   })();
-  var __xlateOverlay = [];
+  var __xlateOverlay = [];   
   window.__xlateOverlay = __xlateOverlay;
   var __xlateState = { idx: -1, src: '', dst: '', busy: false };
   function __applyRangeXlate(lines, startIdx, endIdx, sel, translated){
@@ -1646,14 +1791,14 @@ window.__bindControls = function(){
   }
   function __applyXlate(lines){
     var base = Array.isArray(lines) ? lines : [];
-    var out = base.slice();   // 浅拷贝，避免污染 __rawChat
+    var out = base.slice();   
     var P = window.__xlatePure;
     if (!P || !__xlateOverlay.length) return out;
     for (var k = 0; k < __xlateOverlay.length; k++){
       var o = __xlateOverlay[k];
       if (!o || !o.src || !o.dst) continue;
-      var loc = P.locate(base, o.src);
-      if (!loc) continue;
+      var loc = P.locate(base, o.src);          
+      if (!loc) continue;                       
       __applyRangeXlate(out, loc.startIdx, loc.endIdx, loc.sel, o.dst);
     }
     return out;
@@ -1701,7 +1846,6 @@ window.__bindControls = function(){
         throw new Error((j && j.error) || '翻译失败');
       });
     }
-    // 写覆盖层：同 idx+src 更新译文，否则追加。idx 让两条文字相同的对话不错位。
     function upsert(idx, src, dst){
       for (var k = 0; k < __xlateOverlay.length; k++){
         var o = __xlateOverlay[k];
@@ -1778,7 +1922,6 @@ window.__bindControls = function(){
   __bindFs();
 };
 
-// 主进程注入背景图片路径（file:// 或空串=纯色）。页面只负责显示，不读文件系统。
 window.__setBg = function(fileUrlOrEmpty){
   var el = document.getElementById('bgimg');
   if (!el) return;
@@ -1824,9 +1967,9 @@ function __roomApply(cmd, retry){
 
   if (op === 'cpp_set_code'){
     var code = String(cmd.code || '');
-    ed.value = code;
+    ed.value = code;                    
     ed.scrollTop = 0; ed.scrollLeft = 0;
-    __cppBuf = '';                      // 丢掉旧的多行缓冲，避免和新代码串味
+    __cppBuf = '';                      
     termAppend('\r\n[neuro] 已写入 C++ 编辑器：' + code.split('\n').length +
                ' 行 / ' + code.length + ' 字符。点 ▶ RUN 运行。\r\n');
     return;
@@ -1855,7 +1998,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   chatEl.addEventListener('scroll', function(){
     var atBottom = chatEl.scrollTop + chatEl.clientHeight >= chatEl.scrollHeight - 24;
     if (atBottom){
-      if (__userScrolledUp) __userScrolledUp = false;
+      if (__userScrolledUp) __userScrolledUp = false;   
       __lastAtBottom = true;
     } else {
       if (__lastAtBottom) __userScrolledUp = true;
@@ -1864,7 +2007,26 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   }, { passive: true });
 })();
 </script>
-<script>
+<script>(function () {
+  var b = document.getElementById('agent-cursor-btn');
+  if (!b) return;
+  var bridge = window.__neuroCursor;
+  function paint(st) {
+    var on = !!(st && st.enabled);
+    b.textContent = on ? 'MOUSE: ON' : 'MOUSE: OFF';
+    if (on) b.classList.remove('off'); else b.classList.add('off');
+    b.title = on ? '点击关闭 Neuro 的鼠标键盘（Ctrl+Shift+M）'
+                 : '点击开启 Neuro 的鼠标键盘（Ctrl+Shift+M）';
+  }
+  b.addEventListener('click', function () {
+    if (!bridge) return;
+    bridge.toggle().then(paint).catch(function () {});
+  });
+  if (bridge) {
+    bridge.state().then(paint).catch(function () {});
+    bridge.onState(paint);
+  }
+})();
 
 (function () {
   var panel = document.getElementById('brainviz');
@@ -1874,7 +2036,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   var gl = cv.getContext('webgl', { antialias: true, alpha: true });
   var API = (location.protocol === 'http:' || location.protocol === 'https:')
     ? location.origin : 'http://127.0.0.1:6006';
-  var POLL_MS = 220;
+  var POLL_MS = 220;   
 
   var N = 0, on = false, pollTimer = null, rafId = null;
   var intensity = null, iBuf = null, needUpload = false;
@@ -1888,7 +2050,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     cv.style.width = cssW + 'px';
     cv.style.height = cssH + 'px';
   }
-  sizeCanvas(340, 280);
+  sizeCanvas(340, 280);   
 
   function setText(id, v) { var el = document.getElementById(id); if (el) el.textContent = v; }
 
@@ -1983,11 +2145,11 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     if (!N) return;
     rotY(yaw, _m1);
     rotX(pitch, _m2);
-    mul(_m2, _m1, _m3);
-    translate(-dist, _m1);
-    mul(_m1, _m3, _m4);
-    perspective(0.8, w / h, 0.1, 100, _m1);
-    mul(_m1, _m4, _mvp);
+    mul(_m2, _m1, _m3);                       
+    translate(-dist, _m1);                    
+    mul(_m1, _m3, _m4);                       
+    perspective(0.8, w / h, 0.1, 100, _m1);   
+    mul(_m1, _m4, _mvp);                      
     gl.uniformMatrix4fv(uMVP, false, _mvp);
     gl.uniform1f(uScale, 1.35 * (h / 320) * (3.0 / dist));
 
@@ -2007,7 +2169,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     gl.drawArrays(gl.POINTS, 0, N);
   }
 
-  var _lastDrawTs = 0, _MIN_FRAME_MS = 26;   // ≈38fps 上限
+  var _lastDrawTs = 0, _MIN_FRAME_MS = 26;   
   function loop(ts) {
     if (!on) return;
     rafId = requestAnimationFrame(loop);
@@ -2084,7 +2246,6 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   var bootTimer = null;
 
   function boot() {
-    // 已经有点云就只恢复循环；否则先取点云，失败 3 秒后重试（脑桥可能还在 numba 编译）
     if (N) { loop(); poll(); return; }
     loadPoints().then(function () {
       if (!on) return;
@@ -2126,7 +2287,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
         panel.style.left = s.l + 'px'; panel.style.top = s.t + 'px';
         panel.style.marginLeft = '0'; panel.style.marginTop = '0';
         panel.style.width = s.w + 'px';
-        sizeCanvas(s.w, s.h);
+        sizeCanvas(s.w, s.h);   
       }
     } catch (e) {}
   }
@@ -2154,7 +2315,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
       var w = Math.max(180, moveDn.w0 + (e.clientX - moveDn.sx));
       var h = Math.max(150, moveDn.h0 + (e.clientY - moveDn.sy));
       panel.style.width = w + 'px';
-      sizeCanvas(w, h);
+      sizeCanvas(w, h);   
       draw();
     } else {
       panel.style.left = (e.clientX - moveDn.mx) + 'px';
@@ -2212,4 +2373,6 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   if (x) x.addEventListener('click', stop);
   document.addEventListener('visibilitychange', function () { if (document.hidden && on) stop(); });
 })();
+</script>
+<script>
 </script>

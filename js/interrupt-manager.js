@@ -21,8 +21,8 @@ const REDIRECT_RE_EN = new RegExp(
     ].join('|') + ')\\b', 'i');
 const REDIRECT_MARKERS_CJK = REDIRECT_MARKERS.filter((m) => /[\u4e00-\u9fff]/.test(m));
 
-const MIN_MEANINGFUL_LEN = 6;
-const MIN_MEANINGFUL_LEN_CJK = 4;
+const MIN_MEANINGFUL_LEN = 6;   
+const MIN_MEANINGFUL_LEN_CJK = 4; 
 
 function hasCJK(s) {
     return /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(String(s || ''));
@@ -119,7 +119,6 @@ class InterruptState {
         this.phase = 'streaming';
         this.ackOnly = false;
         this.boundary = null;
-        
         this.discarded = false;
     }
 
@@ -151,7 +150,7 @@ class InterruptState {
     addUserInputSmart(text, opts = {}) {
         const cls = classifyInterruption(text, { isSpeaking: true, ...opts });
         if (cls.kind === 'ack') {
-            this.ackOnly = true;
+            this.ackOnly = true;          
             return cls;
         }
         this.userAdds.push(String(text || ''));
@@ -185,44 +184,37 @@ class InterruptState {
         const bd = this.boundary;
         if (bd && (bd.completedSegments || []).length) {
             const tail = norm((bd.completedSegments || []).join(' ')).slice(-64);
-            p += `You already finished your previous line (tail: "...${tail}"). `
+            p += `You already finished your previous line (tail: "${tail}"). `
                + `It is OLD content. Never quote, repeat or paraphrase it.\n`;
         }
         if (bd && bd.currentSegment) {
             const _done = bd.currentPartial || '';
-            const _rest = bd.currentSegment.slice(_done.length);
             if (_done) {
                 p += `You were in the middle of this sentence: "${_done}"\n`;
             }
-            if (_rest) {
-                p += `You had NOT yet said the rest of it: "${_rest}"\n`;
-            }
+            p += `You were cut off right there. The rest never left your mouth - `
+               + `you do NOT know it and you did NOT say it. Continue the thought `
+               + `from exactly that cut point, in your own words.\n`;
         }
-        if (bd && bd.unplayedText) {
-            p += `You had not played this part at all: "${bd.unplayedText}"\n`;
-        }
-        
         if (!bd && heard) {
             const _head = heard.slice(0, 60);
-            p += `You already started saying: "${_head}..." - do NOT repeat that part, `
-              + `continue from where you stopped.\n`;
-        }
-        if (!bd && unfinished) {
-            p += `You were about to continue with this idea: "${unfinished}"\n`;
+            p += `You already started saying: "${_head}" - do NOT repeat that part, `
+              + `continue from where you stopped. You do NOT know any unspoken `
+              + `continuation - make it up naturally from the cut point.\n`;
         }
         if (topic) {
-            
-            p += `The old line ended with: "...${norm(topic).slice(-64)}"\n`;
+            p += `The old line ended with: "${norm(topic).slice(-64)}"\n`;
         }
         if (adds) {
-            p += `user spoke over you and said: "${adds}"\n`;
+            p += `cmd spoke over you and said: "${adds}"\n`;
             p += `Decide which of these two it was, then act on it:\n`;
             p += `  (A) His words did NOT change what you were saying - he was just `
                + `reacting, agreeing, adding a small detail, or making a brief sound. `
                + `In this case FINISH the sentence/thought you were cut off in. `
-               + `Say the part you had not said yet, in your own words, naturally - `
-               + `do NOT restate anything you already said out loud, and do NOT `
-               + `restart the whole answer from the beginning.\n`;
+               + `You only know what you actually said out loud - continue from the `
+               + `cut point in your own words, naturally, and do NOT restate anything `
+               + `you already said out loud, and do NOT restart the whole answer `
+               + `from the beginning.\n`;
             p += `  (B) His words DID change the direction - a correction, a new `
                + `question, a new instruction, or "wait / actually / no". In this `
                + `case drop the unfinished line and say something NEW that answers `
@@ -230,7 +222,7 @@ class InterruptState {
             p += `You are marked as INTERRUPTED for this turn. Pick (A) or (B) - `
                + `do not do both, and do not narrate which one you picked.\n`;
         } else {
-            p += `user only made a brief sound (like "oh" or "hmm"), or interrupted `
+            p += `cmd only made a brief sound (like "oh" or "hmm"), or interrupted `
                + `you without saying anything substantive. This is case (A): `
                + `continue the sentence/thought you were cut off in, right where `
                + `you stopped. Do NOT repeat what you already said, and do NOT `
@@ -257,9 +249,9 @@ const MAX_PREFS = 5;
 class ConversationState {
     constructor() {
         this.topic = '';
-        this.jokes = [];
+        this.jokes = [];       
         this.goal = '';
-        this.prefs = [];
+        this.prefs = [];       
         this.turns = 0;
     }
 
@@ -312,7 +304,7 @@ class ConversationState {
         }
         let out = '';
         if (this.topic) {
-            out += `- Right now you and user are talking about: "${this.topic}"\n`;
+            out += `- Right now you and cmd are talking about: "${this.topic}"\n`;
         }
         if (this.goal) {
             out += `- The thing you are trying to do together: ${this.goal}\n`;
@@ -323,7 +315,7 @@ class ConversationState {
             for (const j of this.jokes) out += `  · ${j.text}\n`;
         }
         if (this.prefs.length) {
-            out += '- Preferences of user you have noticed (use subtly, never recite them):\n';
+            out += '- Preferences of cmd you have noticed (use subtly, never recite them):\n';
             for (const p of this.prefs) out += `  · ${p.text}\n`;
         }
         return out;

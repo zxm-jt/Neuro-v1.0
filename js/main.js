@@ -4,6 +4,10 @@ const fs = require('fs')
 const net = require('net')
 const { spawn } = require('child_process')
 const CommandRouter = require('./command-router.js')
+const { AgentCursor } = require('./agent-cursor.js')
+const agentCursor = new AgentCursor({ log: function (s) { _diagLog(s) } })
+const { PinkServo } = require('./pink-servo.js')
+const Cursorless = require('./cursorless-input.js')
 const { VisionFramePump } = require('./vision-pump.js')
 
 const { ChatMonitor } = require('./chat-monitor.js')
@@ -29,7 +33,6 @@ let backendProcess = null
 
 let _lastBackendSpawnAt = 0
 
-
 let _quitting = false
 let _quitTimer = null        
 let _allowQuit = false
@@ -37,8 +40,7 @@ let _allowQuit = false
 let mainWindowRef = null
 
 function hardExit(code) {
-    
-    
+
     try { killBackendIfOwned() } catch (e) {  }
     try { app.exit(code) } catch (e) {   }
 }
@@ -167,7 +169,7 @@ function resolvePython() {
 }
 
 function spawnBackend() {
-    
+
     const venv = resolvePython();
     if (!venv) {
         const msg = '[main] 找不到 Python 解释器！后端无法启动。\n'
@@ -268,8 +270,7 @@ function startBackendWatchdog() {
     let spawning = false;
     let fails = 0;
     let backoff = 0;
-    
-    
+
     const BOOT_GRACE_MS = 90000;
     const restart = (why) => {
         if (spawning) return;
@@ -397,20 +398,23 @@ function startVisionPump() {
             enabled,
             fps: Number(free.fps) || 1.0,
             changeThreshold: Number(free.change_threshold) || 0.06,
-            protectWindows: _excludeSelf ? (on) => {
-                const _apply = (w) => {
+            selfMaskRects: _excludeSelf ? () => {
+                const out = []
+                const _push = (w) => {
                     try {
-                        if (w && !w.isDestroyed() && typeof w.setContentProtection === 'function') {
-                            w.setContentProtection(!!on)
-                        }
+                        if (!w || w.isDestroyed()) return
+                        if (!w.isVisible()) return
+                        const b = w.getBounds()
+                        if (!b || !b.width || !b.height) return
+                        const roomVisibleUntil = Number(global.__roomVisualUntil || 0)
+                        if (w === (chatRoom && chatRoom.win) && Date.now() < roomVisibleUntil) return
+                        out.push({ x: b.x, y: b.y, w: b.width, h: b.height })
                     } catch (e) {   }
                 }
-                _apply(mainWindowRef)
-                _apply(chatMonitor && chatMonitor.win)
-                const _roomVisibleUntil = Number(global.__roomVisualUntil || 0)
-                if (!(on && Date.now() < _roomVisibleUntil)) {
-                    _apply(chatRoom && chatRoom.win)
-                }
+                _push(mainWindowRef)
+                _push(chatMonitor && chatMonitor.win)
+                _push(chatRoom && chatRoom.win)
+                return out
             } : null
         })
         visionPump.start()
@@ -418,7 +422,7 @@ function startVisionPump() {
             + `changeThreshold=${visionPump.changeThreshold} `
             + `key=${free.api_key ? '已配置' : '未配置(后端将拒绝理解)'}`)
     } catch (e) {
-        
+
         _diagLog(`[vision] 连续注视启动失败: ${e && e.message}`)
     }
 }
@@ -468,7 +472,6 @@ function updateLive2DModelPath() {
         console.error('更新Live2D模型路径时出错:', err)
     }
 }
-
 
 let nameWindow = null
 function openNameWindow() {
@@ -527,7 +530,7 @@ function readNameFromFile() {
 
 function applyUserName(rawName) {
     const name = String(rawName || '').replace(/[\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24)
-    
+
     try {
         const f = nameFilePath()
         fs.mkdirSync(path.dirname(f), { recursive: true })
@@ -587,6 +590,47 @@ function ensureTopMost(win) {
     } catch (e) {   }
 }
 
+let cursorOverlayRef = null
+function createCursorOverlay() {
+    if (cursorOverlayRef && !cursorOverlayRef.isDestroyed()) {
+        try { if (!cursorOverlayRef.isAlwaysOnTop()) cursorOverlayRef.setAlwaysOnTop(true, 'screen-saver') } catch (e) { }
+        return cursorOverlayRef
+    }
+    const d = screen.getPrimaryDisplay()
+    const bx = d.bounds || { x: 0, y: 0 }
+    const win = new BrowserWindow({
+        x: bx.x, y: bx.y,
+        width: d.size.width, height: d.size.height,
+        transparent: true, frame: false, alwaysOnTop: true,
+        backgroundColor: '#00000000', hasShadow: false,
+        focusable: false, skipTaskbar: true, resizable: false, movable: false,
+        webPreferences: {
+            nodeIntegration: true, contextIsolation: false,
+            enableRemoteModule: true, zoomFactor: 1.0, backgroundThrottling: false,
+        },
+    })
+    cursorOverlayRef = win
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.setIgnoreMouseEvents(true, { forward: true })
+    win.setMenu(null)
+    win.loadFile(path.join(appPath(), 'cursor-overlay.html'))
+    const keep = setInterval(function () {
+        if (!cursorOverlayRef || cursorOverlayRef.isDestroyed()) { clearInterval(keep); return }
+        try {
+            if (!cursorOverlayRef.isAlwaysOnTop()) {
+                cursorOverlayRef.setAlwaysOnTop(true, 'screen-saver')
+                _diagLog('[agent-cursor] 置顶被降级，已恢复（未触发 moveTop）')
+            }
+        } catch (e) { }
+    }, 15000)
+    win.on('closed', function () {
+        clearInterval(keep)
+        if (cursorOverlayRef === win) cursorOverlayRef = null
+    })
+    _diagLog('[agent-cursor] 独立置顶光标窗口已创建')
+    return win
+}
+
 function createWindow() {
     const primaryDisplay = screen.getPrimaryDisplay()
     const { width: screenWidth, height: screenHeight } = primaryDisplay.size
@@ -615,7 +659,6 @@ function createWindow() {
     })
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setIgnoreMouseEvents(true, { forward: true });
-    // 记录初始真实状态，_applyIgnore 才不会在首帧重复设置一次
     try { _ignoreState.set(win.id, { ignore: true, forward: true }) } catch (e) {}
     win.setMenu(null)
     win.setPosition(0, 0)
@@ -641,7 +684,7 @@ function createWindow() {
         console.log('[main] 窗口被关闭 → 转为道别+总结流程');
         farewellAndQuit();
     })
-    
+
     const topTimer = setInterval(() => {
         if (win.isDestroyed()) { clearInterval(topTimer); return; }
         ensureTopMost(win)
@@ -659,17 +702,15 @@ app.whenReady().then(() => {
 
     ensureConfigExists();
 
-    
     updateLive2DModelPath();
 
-    
+    createCursorOverlay();
+
     ensureBackend().then(() => {
         startBackendWatchdog();
         const mainWindow = createWindow();
         mainWindowRef = mainWindow;
 
-        
-        
         try {
             const _n = readNameFromFile()
             if (!_n) {
@@ -788,7 +829,7 @@ app.whenReady().then(() => {
                         const ext = (path.extname(src) || '.png').toLowerCase().replace(/[^.a-z0-9]/g, '')
                         const dest = path.join(assetsDir, 'chatroom-bg-' + Date.now() + ext)
                         fs.copyFileSync(src, dest)
-                        
+
                         try {
                             const stale = fs.readdirSync(assetsDir).filter((f) =>
                                 /^chatroom-bg(-[0-9]+)?\.(png|jpg|jpeg|bmp|webp|gif)$/i.test(f)
@@ -871,10 +912,20 @@ function registerShortcuts(mainWindow) {
         console.log('[main] Ctrl+Shift+L → 切换后台/对话窗口');
     });
 
+    globalShortcut.register('CommandOrControl+Shift+M', () => {
+        const st = agentCursor.toggle()
+        console.log('[main] Ctrl+Shift+M → Neuro 输入 ' + (st.enabled ? '开' : '关'))
+        try {
+            if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+                mainWindowRef.webContents.send('agent-cursor-state', st)
+            }
+        } catch (e) { }
+    });
+
 }
 
 app.on('window-all-closed', () => {
-    
+
     if (chatMonitor) { try { chatMonitor.hide() } catch (e) {   } }
     if (chatRoom) { try { chatRoom.hide() } catch (e) {   } }
     if (process.platform !== 'darwin') {
@@ -895,7 +946,6 @@ function flushMemoryBeforeQuit() {
     _exitSay('CLOSE NEURO 触发来源：键盘 / 系统退出请求（只总结、不道别）');
     console.log('[main] 收到退出请求 → 先让渲染进程总结本段对话');
 
-    
     _quitTimer = setTimeout(() => {
         console.log('[main] 等待总结超时，强制退出');
         _exitSay('等待总结超时，强制结束。');
@@ -978,7 +1028,6 @@ ipcMain.on('exit-memory-text', (e, payload) => {
     } catch (err) {   }
 });
 
-
 ipcMain.on('memory-flushed', () => {
     console.log('[main] 渲染进程已总结完成 → 退出');
     if (_quitTimer) { clearTimeout(_quitTimer); _quitTimer = null; }
@@ -998,7 +1047,6 @@ ipcMain.on('memory-flushed', () => {
 
     setTimeout(() => app.quit(), 600);
 });
-
 
 function _writeExitReport() {
     try {
@@ -1084,7 +1132,6 @@ ipcMain.on('room-focus', () => {
     }
 })
 
-
 ipcMain.on('window-move', (event, { mouseX, mouseY }) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const [currentX, currentY] = win.getPosition()
@@ -1099,8 +1146,6 @@ ipcMain.on('window-move', (event, { mouseX, mouseY }) => {
 function _isPetWindow(w) {
     try { return /index\.html/i.test(w.webContents.getURL()) } catch (e) { return false }
 }
-// 同一窗口连续收到完全相同的 (ignore, forward) 不再调用 setIgnoreMouseEvents，
-// 避免 Windows 反复重算光标导致闪烁。
 const _ignoreState = new Map()
 function _applyIgnore(win, ignore, forward) {
     const prev = _ignoreState.get(win.id)
@@ -1121,7 +1166,7 @@ ipcMain.on('set-ignore-mouse-events', (event, { ignore, options }) => {
                     p.y >= b.y && p.y < b.y + b.height) {
                     return
                 }
-            } catch (e) { /* 取不到就按原逻辑走 */ }
+            } catch (e) {   }
         }
     }
     _applyIgnore(win, !!ignore, !!(options && options.forward))
@@ -1186,7 +1231,6 @@ ipcMain.handle('update-live2d-model', async (event) => {
     try {
         updateLive2DModelPath()
 
-        
         const win = BrowserWindow.fromWebContents(event.sender)
         win.reload()
 
@@ -1238,7 +1282,6 @@ ipcMain.handle('room-command', async (_e, payload) => {
         if (op === 'cpp_visual_inspect') {
             global.__roomVisualUntil = Date.now() + 12000
             try {
-                chatRoom.win.setContentProtection(false)
                 chatRoom.win.show()
                 chatRoom.win.moveTop()
             } catch (e) {   }
@@ -1265,12 +1308,83 @@ ipcMain.on('desktop-log', (_e, msg) => {
     _diagLog('[desktop] ' + String(msg || '').slice(0, 300))
 })
 
+ipcMain.handle('agent-cursor-state', async () => agentCursor.getState())
+ipcMain.on('agent-cursor-position', (_e, p) => {
+    if (!p) return
+    agentCursor.setPosition(p.x, p.y)
+})
+ipcMain.handle('agent-cursor-pos', async () => agentCursor.getPosition())
+
+function visionLocateCursor(timeoutMs) {
+    return new Promise(function (resolve) {
+        try {
+            const body = '{}'
+            const req = require('http').request({
+                host: '127.0.0.1', port: 6006, path: '/v1/vision/locate_cursor',
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+            }, function (res) {
+                let out = ''
+                res.on('data', function (d) { out += d.toString() })
+                res.on('end', function () {
+                    try { resolve(JSON.parse(out)) } catch (e) { resolve(null) }
+                })
+            })
+            req.on('error', function () { resolve(null) })
+            req.setTimeout(timeoutMs || 9000, function () {
+                try { req.destroy() } catch (e) { }
+                resolve(null)
+            })
+            req.end(body)
+        } catch (e) { resolve(null) }
+    })
+}
+
+const pinkServo = new PinkServo({
+    log: function (s) { _diagLog(s) },
+    getPosition: function () { return agentCursor.getPosition() },
+    setPosition: function (x, y) { agentCursor.setPosition(x, y) },
+    broadcast: function (x, y) {
+        for (const w of BrowserWindow.getAllWindows()) {
+            try {
+                if (!w.isDestroyed()) w.webContents.send('agent-cursor-move', {
+                    x: x, y: y, op: 'mouse_move', button: 'left', step: true,
+                })
+            } catch (e) { }
+        }
+    },
+    screenSize: function () {
+        const d = screen.getPrimaryDisplay()
+        return { width: d.size.width, height: d.size.height }
+    },
+})
+
+function ensureCursorOverlayTop() {
+    if (!cursorOverlayRef || cursorOverlayRef.isDestroyed()) return
+    try { cursorOverlayRef.moveTop() } catch (e) { }
+}
+
+ipcMain.handle('agent-cursor-toggle', async () => {
+    const st = agentCursor.toggle()
+    for (const w of BrowserWindow.getAllWindows()) {
+        try { if (!w.isDestroyed()) w.webContents.send('agent-cursor-state', st) } catch (e) { }
+    }
+    return st
+})
+ipcMain.handle('agent-cursor-set', async (_e, enabled) => {
+    const st = agentCursor.setEnabled(enabled)
+    for (const w of BrowserWindow.getAllWindows()) {
+        try { if (!w.isDestroyed()) w.webContents.send('agent-cursor-state', st) } catch (e) { }
+    }
+    return st
+})
+
 ipcMain.handle('desktop-command', async (event, payload) => {
     try {
         if (!payload || typeof payload !== 'object') {
             return { ok: false, msg: '指令格式不对' }
         }
-        
+
         const v = CommandRouter.validateDesktopCmd({ op: payload.op, args: payload.args })
         if (!v.ok) {
             return { ok: false, msg: v.error }
@@ -1291,6 +1405,37 @@ ipcMain.handle('desktop-command', async (event, payload) => {
                 return { ok: false, msg: '未能确认' }
             }
         }
+        if (v.op === 'get_cursor_pos') {
+            const p = agentCursor.getPosition()
+            return {
+                ok: true,
+                msg: 'x=' + p.x + ' y=' + p.y,
+                pink: true,
+                x: p.x,
+                y: p.y,
+            }
+        }
+        if ((v.op === 'mouse_click' || v.op === 'mouse_double_click')
+            && typeof v.args.x !== 'number') {
+            const p = agentCursor.getPosition()
+            v.args.x = p.x
+            v.args.y = p.y
+        }
+        if (!agentCursor.isEnabled()) {
+            _diagLog(`[desktop] 让位 ${v.op}: Neuro 输入已被关闭`)
+            return { ok: false, msg: 'yielded: Neuro 输入已被关闭', yielded: true }
+        }
+        const pinkOnly = (v.op === 'mouse_move'
+            || ((v.op === 'mouse_click' || v.op === 'mouse_double_click' || v.op === 'mouse_scroll')
+                && typeof v.args.x === 'number' && typeof v.args.y === 'number'))
+        if (!pinkOnly && v.op !== 'get_cursor_pos') {
+            const y = await agentCursor.shouldYield()
+            if (y.yield) {
+                const reason = y.reason === 'disabled' ? 'Neuro 输入已被关闭' : '用户正在操作（白色优先）'
+                _diagLog(`[desktop] 让位 ${v.op}: ${reason} (idle=${y.idleMs}ms)`)
+                return { ok: false, msg: 'yielded: ' + reason, yielded: true }
+            }
+        }
         const built = CommandRouter.buildPowerShellCommand(v.op, v.args)
         if (!built.ok) {
             return { ok: false, msg: built.error }
@@ -1301,6 +1446,84 @@ ipcMain.handle('desktop-command', async (event, payload) => {
         if (!fs.existsSync(psExe)) {
             _diagLog(`[desktop] 找不到脚本宿主: ${psExe}`)
             return { ok: false, msg: '找不到脚本宿主: ' + psExe }
+        }
+        if ((v.op === 'mouse_move' || v.op === 'mouse_click' || v.op === 'mouse_double_click'
+             || v.op === 'mouse_scroll')
+            && typeof v.args.x === 'number' && typeof v.args.y === 'number') {
+            agentCursor.setPosition(v.args.x, v.args.y)
+            for (const w of BrowserWindow.getAllWindows()) {
+                try {
+                    if (!w.isDestroyed()) w.webContents.send('agent-cursor-move', {
+                        x: v.args.x, y: v.args.y, op: v.op, button: v.args.button || 'left',
+                    })
+                } catch (e) { }
+            }
+        }
+        if (v.op === 'mouse_move') {
+            try { ensureCursorOverlayTop() } catch (e) { }
+            const _srv = await pinkServo.moveTo(v.args.x, v.args.y)
+            _diagLog(`[desktop] 粉色光标直移 → ${_srv.at.x},${_srv.at.y}`
+                + `${_srv.clamped ? ' 坐标已钳制' : ''}`)
+            return { ok: !!_srv.ok, msg: _srv.msg, pink: true }
+        }
+        if ((v.op === 'mouse_click' || v.op === 'mouse_double_click')
+            && typeof v.args.x === 'number' && typeof v.args.y === 'number') {
+            const cl = Cursorless.buildCursorlessClick(v.args.x, v.args.y, v.args.button || 'left', v.op === 'mouse_double_click')
+            if (cl.ok) {
+                const clRes = await new Promise((resolve) => {
+                    const ps = spawn(psExe, ['-NoProfile', '-NonInteractive', '-Command', cl.command], { windowsHide: true })
+                    let out = '', done = false
+                    const t = setTimeout(() => { try { ps.kill() } catch (e) { } }, 4000)
+                    const fin = (r) => { if (done) return; done = true; clearTimeout(t); resolve(r) }
+                    ps.stdout.on('data', (d) => { out += d.toString() })
+                    ps.on('error', () => fin('FALLBACK'))
+                    ps.on('close', () => fin(out.trim()))
+                })
+                if (/^USER_WON/.test(clRes)) {
+                    _diagLog(`[desktop] 用户先点到 → 本次让位 ${v.op} @${v.args.x},${v.args.y} (${clRes})`)
+                    return { ok: false, yielded: true, userWon: true,
+                        msg: 'user clicked that spot first - his white pointer won this one' }
+                }
+                if (/^CURSORLESS_OK/.test(clRes)) {
+                    _diagLog(`[desktop] 无光标点击成功 ${v.op} @${v.args.x},${v.args.y} (白色光标未动)`)
+                    return { ok: true, msg: 'done（无光标投递，你的鼠标未受影响）', cursorless: true }
+                }
+                _diagLog(`[desktop] 无光标点击 FALLBACK → 经典路径 ${v.op}`)
+                const yb = await agentCursor.shouldYield()
+                if (yb.yield) {
+                    const reason = yb.reason === 'disabled' ? 'Neuro 输入已被关闭' : '用户正在操作（白色优先）'
+                    _diagLog(`[desktop] 让位 ${v.op}(经典回退): ${reason}`)
+                    return { ok: false, msg: 'yielded: ' + reason, yielded: true }
+                }
+            }
+        }
+        if (v.op === 'mouse_scroll' && typeof v.args.x === 'number' && typeof v.args.y === 'number') {
+            const cs = Cursorless.buildCursorlessScroll(v.args.x, v.args.y, v.args.amount, v.args.direction)
+            if (cs.ok) {
+                const csRes = await new Promise((resolve) => {
+                    const ps = spawn(psExe, ['-NoProfile', '-NonInteractive', '-Command', cs.command], { windowsHide: true })
+                    let out = '', done = false
+                    const t = setTimeout(() => { try { ps.kill() } catch (e) { } }, 4000)
+                    const fin = (r) => { if (done) return; done = true; clearTimeout(t); resolve(r) }
+                    ps.stdout.on('data', (d) => { out += d.toString() })
+                    ps.on('error', () => fin('FALLBACK'))
+                    ps.on('close', () => fin(out.trim()))
+                })
+                if (/^USER_WON/.test(csRes)) {
+                    _diagLog(`[desktop] 用户先滚动 → 本次让位 (${csRes})`)
+                    return { ok: false, yielded: true, userWon: true, msg: 'user acted there first' }
+                }
+                if (/^CURSORLESS_OK/.test(csRes)) {
+                    _diagLog(`[desktop] 无光标滚轮成功 ${v.args.direction} @${v.args.x},${v.args.y}`)
+                    return { ok: true, msg: 'scrolled（无光标投递，你的鼠标未受影响）', cursorless: true }
+                }
+                _diagLog('[desktop] 无光标滚轮 FALLBACK → 经典路径')
+                const ys = await agentCursor.shouldYield()
+                if (ys.yield) {
+                    const reason = ys.reason === 'disabled' ? 'Neuro 输入已被关闭' : '用户正在操作（白色优先）'
+                    return { ok: false, msg: 'yielded: ' + reason, yielded: true }
+                }
+            }
         }
         return await new Promise((resolve) => {
             const ps = spawn(psExe, ['-NoProfile', '-NonInteractive', '-Command', built.command], {
@@ -1354,8 +1577,7 @@ ipcMain.handle('desktop-command', async (event, payload) => {
 function killBackendIfOwned() {
     if (!backendProcess || backendProcess.killed) return;
     const pid = backendProcess.pid
-    
-    
+
     try {
         const http = require('http')
         const req = http.request({ host: '127.0.0.1', port: 6006, path: '/v1/bridge/stop',
@@ -1389,15 +1611,12 @@ app.on('will-quit', () => {
     killBackendIfOwned();
 });
 
-
-
 process.on('SIGINT', () => {
     console.log('[main] 收到 SIGINT，先存记忆再退出');
     flushMemoryBeforeQuit();
 });
 
 app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow()
-    }
+    createCursorOverlay()
+    if (!mainWindowRef || mainWindowRef.isDestroyed()) createWindow()
 })

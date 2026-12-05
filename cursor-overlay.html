@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Neuro Cursor</title>
+    <style>
+        html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+        #pink-cursor-canvas { position: fixed; left: 0; top: 0; z-index: 1; pointer-events: none; background: transparent; }
+    </style>
+</head>
+<body>
+    <!-- 独立常驻窗口：粉色光标永远在最顶层，聊天房开关/生死都不影响它。 -->
+    <canvas id="pink-cursor-canvas" aria-hidden="true"></canvas>
+    <script src="js/pink-cursor.js"></script>
+</body>
+</html>

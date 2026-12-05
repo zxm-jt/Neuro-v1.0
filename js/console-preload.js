@@ -70,3 +70,12 @@ contextBridge.exposeInMainWorld('__neuroSys', {
     launch: (target) => ipcRenderer.invoke('sys:launch', String(target)),
     reload: () => ipcRenderer.invoke('sys:reload')
 })
+
+contextBridge.exposeInMainWorld('__neuroCursor', {
+    state: () => ipcRenderer.invoke('agent-cursor-state'),
+    toggle: () => ipcRenderer.invoke('agent-cursor-toggle'),
+    set: (v) => ipcRenderer.invoke('agent-cursor-set', !!v),
+    onState: (cb) => ipcRenderer.on('agent-cursor-state', (_e, st) => {
+        if (typeof cb === 'function') cb(st)
+    })
+})

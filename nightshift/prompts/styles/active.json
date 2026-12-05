@@ -1,0 +1,5 @@
+{
+  "active": "minimal_emotive",
+  "card_path": "minimal_emotive.md",
+  "notes": "Pointer to the currently enabled style card. Change 'active' and 'card_path' together to switch styles."
+}

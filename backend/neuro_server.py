@@ -24,6 +24,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 import stream_asr
 import asr_corrector
+import semantic_endpoint
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -47,7 +48,7 @@ import secret_store  # noqa: E402  (必须在 CONFIG_FILE 之后导入，同目�
 
 
 def _load_cfg_dict():
-
+    """读配置（自动叠加 secrets.json）。失败返回 {}，调用方各自兜底。"""
     try:
         return secret_store.load_config(CONFIG_FILE)
     except Exception:
@@ -103,9 +104,8 @@ def _apply_user_name(text: str) -> str:
     return text
 
 
-# 语音参数：环境变量 > config.json > 默认值
 def _cfg_asr_online():
-
+    """读取 config.json 里 asr.online 段（在线识别配置）。"""
     return (_load_cfg_dict().get("asr") or {}).get("online") or {}
 
 
@@ -118,7 +118,7 @@ def _cfg_llm(key, default):
 
 
 def _cfg_vision(key, default):
-
+    """读取 config.json 的 vision 段（顶层）。"""
     return _load_cfg_dict().get("vision", {}).get(key, default)
 
 
@@ -126,13 +126,12 @@ VERBOSE = os.environ.get("NEURO_VERBOSE", "").strip().lower() in ("1", "true", "
 
 
 _DIAG_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs", "backend_diag.log")
-# 单个诊断日志上限；超了就滚成 backend_diag.log.1（只保留一代，不做无限增长）
 _DIAG_LOG_MAX = 8 * 1024 * 1024
 _diag_calls = 0
 
 
 def _sanitize_json(obj):
-
+    """递归清洗 dict/list 里的 inf/nan → None/0.0。"""
     if isinstance(obj, float):
         return obj if math.isfinite(obj) else 0.0
     if isinstance(obj, dict):
@@ -143,7 +142,7 @@ def _sanitize_json(obj):
 
 
 def dprint(*args, **kwargs):
-
+    """诊断/模式/故障记录：不进对话控制台，统一落 logs/backend_diag.log。"""
     global _diag_calls
     try:
         line = "[" + time.strftime("%H:%M:%S") + "] " + " ".join(str(a) for a in args)
@@ -163,7 +162,7 @@ def dprint(*args, **kwargs):
         if VERBOSE:
             print(*args, **kwargs)
     except Exception:
-        pass  # 诊断日志失败绝不能影响运行
+        pass
 
 TTS_VOICE_EN = os.environ.get("NEURO_TTS_VOICE_EN", _cfg_tts("en_voice", "en-US-AvaMultilingualNeural"))
 TTS_PITCH = os.environ.get("NEURO_TTS_PITCH", _cfg_tts("pitch", "+32Hz"))
@@ -172,7 +171,7 @@ TTS_VOLUME = os.environ.get("NEURO_TTS_VOLUME", _cfg_tts("volume", "+40%"))
 
 
 def _tts_volume(v):
-
+    """把任意写法（'+40%' / 40 / None）归一成 edge-tts 能吃的 '+NN%'。"""
     import re as _re
     m = _re.search(r"[-+]?\d+", str(v if v is not None else ""))
     n = int(m.group(0)) if m else 0
@@ -181,7 +180,7 @@ def _tts_volume(v):
 
 
 def _make_comm(edge_tts, text, voice, pitch, rate, volume=None):
-
+    """统一构造 Communicate：volume 缺省用 TTS_VOLUME。"""
     vol = _tts_volume(volume if volume not in (None, "") else TTS_VOLUME)
     try:
         return edge_tts.Communicate(text, voice, pitch=pitch, rate=rate, volume=vol)
@@ -193,8 +192,8 @@ ASR_TASK = os.environ.get("NEURO_ASR_TASK", "translate")
 
 _ASR_BASE_PROMPT = (
     "The AI companion's name is Neuro. "
-    "user and Neuro are talking casually. "
-    "Proper nouns: Neuro, user."
+    "cmd and Neuro are talking casually. "
+    "Proper nouns: Neuro, cmd."
 )
 
 ASR_LLM_CORRECT = bool((_cfg_asr_online().get("correct_with_llm", True)))
@@ -206,7 +205,7 @@ _asr_started_at = 0.0
 _WHISPER_DECODE_LOCK = threading.RLock()
 
 def _upstream_slot(timeout=60.0):
-
+    """取得上游单飞名额（阻塞等待）。返回 (成功与否, 原因)。"""
     try:
         import agent_bridge as ab
         return ab._paced_slot(timeout=timeout)
@@ -231,7 +230,7 @@ def _local_slot(timeout=60.0):
 
 
 def _release_slot():
-
+    """释放上游单飞名额。"""
     global _LOCAL_SLOT_BUSY
     try:
         import agent_bridge as ab
@@ -240,7 +239,6 @@ def _release_slot():
         pass
     with _LOCAL_SLOT_LOCK:
         _LOCAL_SLOT_BUSY = False
-# LLM 上下文纠错直连上游（默认 DeepSeek），不经过 agent_bridge，避免触发工具调用拖慢。
 _LLM_UPSTREAM = os.environ.get("NEURO_LLM_UPSTREAM", _cfg_llm("upstream_url", "https://api.deepseek.com/v1"))
 _LLM_KEY = os.environ.get("NEURO_LLM_KEY", _cfg_llm("api_key", ""))
 _LLM_MODEL = os.environ.get("NEURO_LLM_MODEL", _cfg_llm("model", "kimi-k2.7-code"))
@@ -254,7 +252,7 @@ except Exception as _e:
 
 
 def _fast_target():
-
+    """快速任务打到哪：(url, key, model, is_local)。"""
     if _brain is not None:
         try:
             return _brain.fast_target(_LLM_UPSTREAM, _LLM_KEY, _LLM_FAST_MODEL)
@@ -264,14 +262,14 @@ def _fast_target():
 
 
 def _fast_ready():
-
+    """有云端 key，或本地小脑可用 —— 任一条通就能做快速任务。"""
     if _LLM_KEY:
         return True
     return bool(_brain is not None and _brain.alive())
 
 
 def _brain_prewarm():
-
+    """后台把本地向量模型 / 快速模型各热一次。"""
     if _brain is None:
         return
 
@@ -308,7 +306,7 @@ _PICT_RE = re.compile(
 
 
 def _plain_text(s):
-
+    """剥掉图形符号与 ZWJ 残留，并收拾删除后留下的多余空格。"""
     t = str(s)
     t = _PICT_RE.sub("", t)
     t = re.sub(r"[\u200B-\u200D\uFEFF]", "", t)
@@ -317,14 +315,14 @@ def _plain_text(s):
 
 
 def _strip_reply_artifacts(s):
-
+    """【作用】剥掉模型吐进正文的内部标记残片。"""
     t = re.sub(r"\(think\)", "", str(s), flags=re.I)
     t = re.sub(r"^\s*[A-Z][ \t]{2,}(?=[A-Z])", "", t)
     return t
 
 
 def _clean_final_text(s):
-
+    """【整句级】净化：_plain_text + 剥工具代码 / 说话人标签 / 中文 / 模型残片。"""
     t = _plain_text(s)
     try:
         import agent_bridge as _ab
@@ -342,7 +340,7 @@ _CHAT_LOOP = None
 
 
 def _chat_publish(line):
-
+    """把一行对话推给所有 SSE 订阅者。线程安全（可在 run_in_threadpool 里调）。"""
     loop = _CHAT_LOOP
     if not loop:
         return
@@ -354,7 +352,7 @@ def _chat_publish(line):
 
 
 def _read_chat_tail(n=30):
-
+    """读最近 n 行（给新订阅者补历史，避免订阅后一片空白）。"""
     try:
         with open(_CHAT_LOG, "r", encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -364,7 +362,7 @@ def _read_chat_tail(n=30):
 
 
 def mark_session_start():
-
+    """新会话 = 干净的一屏。"""
     try:
         try:
             if os.path.exists(_CHAT_LOG) and os.path.getsize(_CHAT_LOG) > 0:
@@ -403,18 +401,17 @@ def mark_session_start():
 
 
 def log_chat(kind, text):
-
+    """把对话打到后端输出（实时 print）并追加到日志文件。"""
     if not text:
         return
     try:
         ts = time.strftime("%H:%M:%S")
-        # 落盘前先净化：控制台和 chat_log.txt 都不留图形符号，避免它回流成下一轮示范。
         safe = _plain_text(text).replace("\r", " ").replace("\n", " ")
-        who = {"原话(ASR)": "user", "修正为": "user", "她说": "neuro",
+        who = {"原话(ASR)": "cmd", "修正为": "cmd", "她说": "neuro",
                "她说(识图)": "neuro", "意图判定": "系统"}.get(kind)
         label = f"{who}" if who else kind
         line = f"[{ts}] {label}: {safe}"
-        if who in ("user", "neuro"):
+        if who in ("cmd", "neuro"):
             print(line, flush=True)
         else:
             dprint(line)
@@ -428,7 +425,7 @@ def log_chat(kind, text):
             with open(_CHAT_LOG, "w", encoding="utf-8") as f:
                 f.writelines(_keep)
     except Exception:
-        pass  # 日志失败绝不能影响对话
+        pass
 
 
 from contextlib import asynccontextmanager
@@ -459,7 +456,7 @@ def _bridge_alive(url: str, timeout: float = 0.4) -> bool:
 
 
 def _bridge_start():
-
+    """起脑（幂等）。返回 Popen 或 None（未启用/已在跑/失败）。"""
     global _BRIDGE_PROC, _BRIDGE_LOG
     s = _bridge_settings()
     if not s["enabled"] or not s["auto"]:
@@ -532,13 +529,140 @@ def _bridge_stop():
         pass
     dprint("[bridge] 已停止（存档在 flybridge/state）", flush=True)
 
+
+_OLLAMA_LOCK = threading.Lock()
+_OLLAMA_SPAWNED = False
+
+
+def _ollama_alive() -> bool:
+    """直接探测 Ollama 服务（绕开 brain_router 熔断缓存，只看当下通不通）。"""
+    try:
+        import urllib.request as _u
+        u = _brain.origin() if _brain is not None else "http://127.0.0.1:11434"
+        req = _u.Request(str(u).rstrip("/") + "/api/tags", method="GET")
+        with _u.urlopen(req, timeout=1.5) as r:
+            return int(getattr(r, "status", 200) or 200) == 200
+    except Exception:
+        return False
+
+
+def _ollama_pick_exe(exists=None, env=None, cfg_local=None):
+    """决定用哪个 Ollama 可执行文件 → (path, args) 或 None。纯决策，便于测试。"""
+    import os as _os
+    exists = exists or _os.path.isfile
+    env = _os.environ if env is None else env
+    if cfg_local is None:
+        try:
+            cfg_local = (_brain.cfg().get("local") or {}) if _brain is not None else {}
+        except Exception:
+            cfg_local = {}
+    cands = []
+    exe = str(cfg_local.get("ollama_exe") or "").strip()
+    if exe:
+        base = _os.path.basename(exe).lower()
+        cands.append((exe, [] if "app" in base else ["serve"]))
+    dirs = []
+    mk = str(env.get("OLLAMA_MODELS") or "").strip()
+    if mk:
+        dirs.append(_os.path.join(_os.path.dirname(mk.rstrip("\\/")), "program"))
+    dirs.append("D:\\工作AI\\Ollama\\program")
+    la = str(env.get("LOCALAPPDATA") or "").strip()
+    if la:
+        dirs.append(_os.path.join(la, "Programs", "Ollama"))
+    for d in dirs:
+        cands.append((_os.path.join(d, "ollama app.exe"), []))
+        cands.append((_os.path.join(d, "ollama.exe"), ["serve"]))
+    for p, a in cands:
+        try:
+            if exists(p):
+                return (p, a)
+        except Exception:
+            continue
+    return None
+
+
+def _ollama_autostart():
+    """把 Ollama 拉起来（幂等；探测+spawn 不阻塞启动），就绪后预热本地小模型。"""
+    global _OLLAMA_SPAWNED
+    try:
+        bcfg = _brain.cfg() if _brain is not None else {}
+    except Exception:
+        bcfg = {}
+    if not bcfg.get("enabled", True):
+        dprint("[ollama] brain.enabled=false，不自动启动 Ollama", flush=True)
+        _brain_prewarm()
+        return
+    if not bool((bcfg.get("local") or {}).get("ollama_autostart", True)):
+        dprint("[ollama] brain.local.ollama_autostart=false，不自动启动", flush=True)
+        _brain_prewarm()
+        return
+    if _ollama_alive():
+        dprint("[ollama] 已在运行，复用现有服务", flush=True)
+        _brain_prewarm()
+        return
+    pick = _ollama_pick_exe()
+    if not pick:
+        dprint("[ollama] 找不到 Ollama 可执行文件（可配 brain.local.ollama_exe），跳过", flush=True)
+        _brain_prewarm()
+        return
+    exe, args = pick
+    try:
+        import subprocess
+        from pathlib import Path as _Path
+        flags = 0x08000000 if os.name == "nt" else 0
+        kw = {"creationflags": flags} if os.name == "nt" else {}
+        if args:
+            root = _Path(__file__).resolve().parent.parent
+            logp = root / "logs" / "ollama_auto.log"
+            logp.parent.mkdir(parents=True, exist_ok=True)
+            _fh = open(str(logp), "ab")
+            subprocess.Popen([exe] + args, stdout=_fh, stderr=subprocess.STDOUT, **kw)
+        else:
+            subprocess.Popen([exe], **kw)
+        with _OLLAMA_LOCK:
+            _OLLAMA_SPAWNED = True
+        dprint(f"[ollama] 已启动 {os.path.basename(exe)}"
+               f"{(' ' + args[0]) if args else ''}（等待端口就绪）", flush=True)
+    except Exception as e:
+        dprint(f"[ollama] 启动失败: {e}", flush=True)
+        _brain_prewarm()
+        return
+
+    def _wait_and_warm():
+        import time as _t
+        for _ in range(40):
+            try:
+                if _ollama_alive():
+                    dprint("[ollama] 服务已就绪，开始预热本地小模型", flush=True)
+                    break
+            except Exception:
+                pass
+            _t.sleep(0.5)
+        else:
+            dprint("[ollama] 等待就绪超时（20s）—— 模型路由会自动降级并重试", flush=True)
+        try:
+            _brain_prewarm()
+        except Exception:
+            pass
+
+    try:
+        threading.Thread(target=_wait_and_warm, daemon=True,
+                         name="ollama-autostart").start()
+    except Exception:
+        _brain_prewarm()
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _startup_prewarm()
     try:
-        _brain_prewarm()
+        _ollama_autostart()
     except Exception as _e:
-        dprint(f"[brain] 预热异常（不影响云端链路）: {_e}", flush=True)
+        dprint(f"[ollama] 自动启动异常（不影响云端链路）: {_e}", flush=True)
+        try:
+            _brain_prewarm()
+        except Exception as _e2:
+            dprint(f"[brain] 预热异常（不影响云端链路）: {_e2}", flush=True)
     try:
         _bridge_start()
     except Exception as _e:
@@ -553,6 +677,20 @@ async def _lifespan(_app: FastAPI):
         dprint(f"[retina] 启动失败（视觉通路回落到亮度标量）: {_e}", flush=True)
     try:
         mark_session_start()
+    except Exception:
+        pass
+    try:
+        import arbiter as _arb_boot
+        _n_unheard = _arb_boot.load_unheard()
+        if _n_unheard:
+            dprint(f"[continuity] 装载 {_n_unheard} 条『听见没回』的话", flush=True)
+    except Exception as _e:
+        dprint(f"[continuity] 装载 unheard 失败（忽略）: {_e}", flush=True)
+    try:
+        import social_feedback as _sf_boot
+        _o = _sf_boot.settle()
+        if _o:
+            dprint(f"[feedback] 上次主动开口结算为 {_o}", flush=True)
     except Exception:
         pass
     try:
@@ -643,7 +781,7 @@ def _startup_prewarm():
 
 
 def to_wav_bytes(pcm_f32):
-
+    """float32 单声道 -> 16kHz 16bit WAV。"""
     pcm = np.asarray(pcm_f32, dtype=np.float32)
     if pcm.size == 0:
         pcm16 = np.zeros(1, dtype=np.int16)
@@ -674,7 +812,7 @@ _cache_copy_started = set()
 
 
 def _spawn_cache_copy(src_dir, dst_dir):
-
+    """后台把项目内模型复制到 SSD 缓存（只跑一次，失败静默）。"""
     if dst_dir in _cache_copy_started:
         return
     with _cache_copy_lock:
@@ -700,7 +838,7 @@ def _spawn_cache_copy(src_dir, dst_dir):
 
 
 def _local_whisper_dir(model_size):
-
+    """Whisper 模型目录：SSD 缓存优先，其次项目内随附（免下载/免账号）。"""
     name = f"faster-whisper-{model_size}"
     cached = os.path.join(_WHISPER_CACHE_DIR, name)
     if os.path.isfile(os.path.join(cached, "model.bin")):
@@ -712,7 +850,7 @@ def _local_whisper_dir(model_size):
     return None
 
 def _load_whisper(model_size):
-
+    """懒加载本地 Whisper 模型（随附目录优先，否则首次识别时联网下载权重）。"""
     global _whisper_model, _whisper_model_size
     if _whisper_model is None or _whisper_model_size != model_size:
         with _WHISPER_LOAD_LOCK:
@@ -736,7 +874,7 @@ _LAST_DECODE_AT = 0.0
 
 
 def _warm_whisper_decode(model, lang):
-
+    """0.3s 静音各跑一遍 VAD 开/关：付掉 Silero 冷加载 + 首解码成本。"""
     global _LAST_DECODE_AT
     with _WHISPER_DECODE_LOCK:
         try:
@@ -746,7 +884,6 @@ def _warm_whisper_decode(model, lang):
                 condition_on_previous_text=False)
             for _s in segs:
                 pass
-            # 第二遍：VAD 关 —— 走完整解码器路径
             segs, _info = model.transcribe(
                 silence, beam_size=1, language=lang, vad_filter=False,
                 condition_on_previous_text=False)
@@ -774,18 +911,18 @@ _SHORT_HALLUCIN_WHOLE = frozenset({
 })
 _SHORT_EN_ALLOW = frozenset({
     "ok", "hi", "hey", "oh", "no", "yes", "yep", "nah", "yup",
-    "wow", "go", "bye", "user", "sup",
+    "wow", "go", "bye", "cmd", "sup",
 })
 
 
 def _norm_asr_text(text):
-
+    """把识别文本归一化成"纯字母数字"，用于极短幻觉的整句比对。"""
     return re.sub(r"[\s\.,!?;:'\"。，！？；：、…\-_~～\(\)\[\]]+", "",
                   (text or "").lower())
 
 
 def _cfg_backend_hold_ms():
-
+    """读 config.asr.backend_hold_ms（默认 0 = 不暂存）。"""
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             v = (json.load(f).get("asr") or {}).get("backend_hold_ms", 0)
@@ -793,6 +930,23 @@ def _cfg_backend_hold_ms():
         return max(0, min(2000, v))
     except Exception:
         return 0
+
+
+def _cfg_semantic_complete():
+    """读 config.asr.semantic_complete（语义完整度判断的开关与上限）。"""
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            c = (json.load(f).get("asr") or {}).get("semantic_complete") or {}
+    except Exception:
+        c = {}
+    try:
+        max_hold = max(300, min(8000, int(c.get("max_hold_ms") or 2500)))
+    except Exception:
+        max_hold = 2500
+    return {
+        "enabled": bool(c.get("enabled")),
+        "max_hold_ms": max_hold,
+    }
 
 _CONT_TAIL_EN = frozenset({
     "and", "but", "or", "so", "because", "cause", "if", "when", "while",
@@ -810,7 +964,7 @@ _CONT_END_PUNCT = ("，", ",", "、", "…", "...", "——", "—")
 
 
 def _looks_unfinished_utterance(text):
-
+    """这句话像不像"还没说完"。只做保守判断：拿不准时返回 False（立刻上送）。"""
     t = str(text or "").strip()
     if not t:
         return False
@@ -829,7 +983,7 @@ def _looks_unfinished_utterance(text):
 
 
 def _merge_utterance_text(a, b):
-
+    """把暂存的半句和后续片段拼起来（中文直接拼，英文补空格）。"""
     a = str(a or "").strip()
     b = str(b or "").strip()
     if not a:
@@ -844,7 +998,7 @@ def _merge_utterance_text(a, b):
 
 
 def _ngram_repetition_ratio(text):
-
+    """4-gram 自我重复率（0~1）。重复循环的量化判据。"""
     s = re.sub(r"\s+", "", text or "")
     if len(s) < 8:
         return 0.0
@@ -858,7 +1012,7 @@ def _ngram_repetition_ratio(text):
 def _looks_like_hallucination(text, no_speech_prob=None,
                               avg_logprob=None, compression_ratio=None,
                               prompt=None):
-
+    """判断这段识别结果该【丢弃】还是【拿去回答】。"""
     t = (text or "").strip()
     low = t.lower()
     if not t:
@@ -907,7 +1061,7 @@ def _looks_like_hallucination(text, no_speech_prob=None,
 
 
 def _asr_audio_noise_gate(pcm_f32, tag="asr"):
-
+    """整段能量门：返回 True 表示这段音频应直接丢弃（判为噪声）。"""
     try:
         import numpy as _np
         x = _np.asarray(pcm_f32, dtype=_np.float32).reshape(-1)
@@ -930,7 +1084,7 @@ _REAL_ACK_WORDS = frozenset({
 
 
 def _asr_text_noise_gate(text, tag="asr", dur_s=None, rms=None):
-
+    """文本幻觉门：返回 True 表示这句识别结果应丢弃（不落盘、不送对话）。"""
     try:
         drop, why = _looks_like_hallucination(text)
     except Exception as e:
@@ -987,7 +1141,7 @@ _WORD_PAIRS = {
 
 
 def _fix_missing_spaces(text):
-
+    """修复 ASR 输出的词间粘连（丢空格）。宁可漏修，不可改坏。"""
     if not text:
         return text
     out = text
@@ -1029,7 +1183,7 @@ def _asr_context_prompt(max_chars=180):
 
 
 def _asr_local_whisper(pcm_f32, cfg, vad_filter=True):
-
+    """本地离线识别（faster-whisper）。无需任何账号/key，隐私、不限年龄。"""
     global _asr_busy, _asr_started_at
     _asr_t0 = time.time()
     _asr_started_at = _asr_t0
@@ -1122,12 +1276,12 @@ _ASR_CORRECT_COOLDOWN_SEC = 180.0
 
 
 def _asr_correction_cooldown():
-
+    """当前是否应跳过 ASR 纠错（在冷却期内）。"""
     return time.time() < _ASR_CORRECT_COOLDOWN_UNTIL
 
 
 def _asr_correction_report(ok):
-
+    """根据纠错成功与否，维护冷却状态。"""
     global _ASR_CORRECT_FAILS, _ASR_CORRECT_COOLDOWN_UNTIL
     if ok:
         _ASR_CORRECT_FAILS = 0
@@ -1140,7 +1294,7 @@ def _asr_correction_report(ok):
 
 
 def _run_asr_corrector(text):
-
+    """识别纠错层的统一入口（流式/非流式两条路径共用）。"""
     raw = "" if text is None else str(text)
     if not raw.strip():
         return raw
@@ -1176,12 +1330,11 @@ _CORRECT_TRIVIAL_RE = re.compile(
 
 
 def _worth_correcting(raw_text):
-
+    """判断这句是否值得额外打一次 Kimi 做上下文纠错。"""
     t = (raw_text or "").strip()
     if not t:
         return False
     words = t.split()
-    # 太短的句子没有同音歧义空间（打过去100% 原样返回，纯浪费）
     if len(words) < _CORRECT_MIN_WORDS:
         return False
     if _CORRECT_TRIVIAL_RE.match(t):
@@ -1193,12 +1346,12 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 
 
 def _has_cjk(text):
-
+    """文本里有没有中日韩字符。"""
     return bool(_CJK_RE.search(str(text or "")))
 
 
 def _llm_translate_to_english(text, timeout=12.0):
-
+    """把中文/日文/韩文句子翻译成英文。失败返回 None（调用方应原样放行）。"""
     src = str(text or "").strip()
     if not src or not _has_cjk(src):
         return None
@@ -1254,19 +1407,18 @@ def _llm_translate_to_english(text, timeout=12.0):
 
 
 def _llm_correct(raw_text):
-
+    """用上游大模型对原始识别结果做上下文纠错。失败/超时则原样返回。"""
     global _conv_history, _conv_history_lock
     if not ASR_LLM_CORRECT or not _fast_ready():
         return raw_text
     if not _worth_correcting(raw_text):
         return raw_text
-    # 拿最近几轮作为上下文（线程安全拷贝）
     if _conv_history_lock is None:
         _conv_history_lock = threading.Lock()
     with _conv_history_lock:
         ctx = list(_conv_history[-6:])
     if not ctx:
-        return raw_text   # 没有上下文就不动，避免瞎猜
+        return raw_text
     ctx = ctx[-3:]
 
     sys_prompt = (
@@ -1310,7 +1462,6 @@ def _llm_correct(raw_text):
                 "Content-Type": "application/json",
             },
         )
-        # Kimi 推理链比 DeepSeek 长，4s 会超时；放宽到 12s 并在超时时重试一次。
         last_err = None
         for attempt in range(2):
             try:
@@ -1343,7 +1494,7 @@ def _llm_correct(raw_text):
 
 
 def _asr_sensevoice(pcm_f32, cfg):
-
+    """SenseVoice 识别（唯一引擎）：多语种、CPU 极速、短句比 whisper-small 准。"""
     try:
         import asr_sensevoice as _sv
         if not _sv.is_ready():
@@ -1363,7 +1514,7 @@ def _asr_sensevoice(pcm_f32, cfg):
 
 
 def _asr_local_engine(pcm_f32, cfg):
-
+    """按 config.asr.online.engine 分发识别引擎（asr() 与流式 WS 共用）。"""
     global _asr_busy, _asr_started_at
     engine = (cfg.get("engine") or "sensevoice").lower()
     _asr_started_at = time.time()
@@ -1396,7 +1547,7 @@ def _asr_local_engine(pcm_f32, cfg):
 
 
 def asr(pcm_f32):
-
+    """语音识别：本地 Whisper（默认）或在线 SiliconFlow 等。"""
     cfg = _cfg_asr_online()
     if not cfg:
         cfg = {"enable": True, "provider": "local", "model": "small",
@@ -1454,7 +1605,6 @@ def asr(pcm_f32):
         return (None, None)
 
     wav = to_wav_bytes(pcm_f32)
-    # 构造 multipart/form-data（与 OpenAI 兼容的 audio/transcriptions 接口）
     boundary = "----NeuroASRBoundary"
     body = b""
     body += f"--{boundary}\r\n".encode()
@@ -1487,7 +1637,7 @@ def asr(pcm_f32):
 
 @app.websocket("/v1/ws/vad")
 async def vad(ws: WebSocket):
-
+    """人声检测。每帧采样数不固定（由前端 AudioContext 决定），"""
     await ws.accept()
     MIN_FRAME = int(SR * 0.010)
     speaking = False
@@ -1550,7 +1700,7 @@ async def vad(ws: WebSocket):
 
 @app.get("/warmup")
 async def warmup_endpoint():
-
+    """前端在【起录瞬间】调用：TTS 连接热身与说话过程重叠。"""
     try:
         await _warmup_edge_tts()
         return {"ok": True}
@@ -1583,15 +1733,23 @@ async def asr_stream(websocket: WebSocket):
              "original": text, "during_tts": during_tts})
         dprint(f"[stream:{session.sid}] 回传文本: \"{str(text)[:60]}\"", flush=True)
 
+    def _cancel_hold():
+        """取消待上送定时器。不能取消"当前正在执行的自己"——"""
+        t = _hold["task"]
+        _hold["task"] = None
+        if t is None:
+            return
+        try:
+            if t is asyncio.current_task():
+                return
+            t.cancel()
+        except Exception:
+            pass
+
     async def _flush_hold(reason=""):
         _t = _hold["text"]
         _hold["text"] = ""
-        if _hold["task"]:
-            try:
-                _hold["task"].cancel()
-            except Exception:
-                pass
-            _hold["task"] = None
+        _cancel_hold()
         if not _t:
             return
         if reason:
@@ -1601,33 +1759,13 @@ async def asr_stream(websocket: WebSocket):
         except Exception as e:
             dprint(f"[stream:{session.sid}] [C5] 暂存上送失败: {e}", flush=True)
 
-    async def _send_utterance(text, during_tts):
-        _hold_ms = _cfg_backend_hold_ms()
-        if during_tts or _hold_ms <= 0 or not _looks_unfinished_utterance(text):
-            merged = _merge_utterance_text(_hold["text"], text)
-            _hold["text"] = ""
-            if _hold["task"]:
-                try:
-                    _hold["task"].cancel()
-                except Exception:
-                    pass
-                _hold["task"] = None
-            await _emit_utterance(merged, during_tts)
-            return
-        _hold["text"] = _merge_utterance_text(_hold["text"], text)
-        if _hold["task"]:
-            try:
-                _hold["task"].cancel()
-            except Exception:
-                pass
-            _hold["task"] = None
-        dprint(f"[stream:{session.sid}] [C5] 像没说完，暂存 {_hold_ms}ms: "
-               f"\"{_hold['text'][:40]}\"", flush=True)
+    async def _hold_then_flush(hold_ms, reason):
+        _cancel_hold()
 
         async def _later():
             try:
-                await asyncio.sleep(_hold_ms / 1000.0)
-                await _flush_hold("超时")
+                await asyncio.sleep(hold_ms / 1000.0)
+                await _flush_hold(reason)
             except asyncio.CancelledError:
                 pass
             except Exception:
@@ -1635,8 +1773,48 @@ async def asr_stream(websocket: WebSocket):
 
         _hold["task"] = asyncio.create_task(_later())
 
-    async def _transcribe_and_send(audio):
+    async def _send_utterance(text, during_tts):
+        if during_tts:
+            merged = _merge_utterance_text(_hold["text"], text)
+            _hold["text"] = ""
+            _cancel_hold()
+            await _emit_utterance(merged, True)
+            return
 
+        _sem = _cfg_semantic_complete()
+        if _sem["enabled"]:
+            merged = _merge_utterance_text(_hold["text"], text)
+            try:
+                incomplete = await run_in_threadpool(
+                    semantic_endpoint.judge_incomplete, merged)
+            except Exception as e:
+                dprint(f"[stream:{session.sid}] [SEM] 判定失败，按说完处理: {e}", flush=True)
+                incomplete = False
+            if not incomplete:
+                _hold["text"] = ""
+                _cancel_hold()
+                await _emit_utterance(merged, False)
+                return
+            _hold["text"] = merged
+            dprint(f"[stream:{session.sid}] [SEM] 语义未完整，暂存 "
+                   f"{_sem['max_hold_ms']}ms: \"{merged[:40]}\"", flush=True)
+            await _hold_then_flush(_sem["max_hold_ms"], "语义等待超时")
+            return
+
+        _hold_ms = _cfg_backend_hold_ms()
+        if _hold_ms <= 0 or not _looks_unfinished_utterance(text):
+            merged = _merge_utterance_text(_hold["text"], text)
+            _hold["text"] = ""
+            _cancel_hold()
+            await _emit_utterance(merged, during_tts)
+            return
+        _hold["text"] = _merge_utterance_text(_hold["text"], text)
+        dprint(f"[stream:{session.sid}] [C5] 像没说完，暂存 {_hold_ms}ms: "
+               f"\"{_hold['text'][:40]}\"", flush=True)
+        await _hold_then_flush(_hold_ms, "超时")
+
+    async def _transcribe_and_send(audio):
+        """切出的 utterance → 识别引擎解码 → 有文本才回前端。"""
         try:
             cfg = _cfg_asr_online() or {"model": "small", "language": "en"}
 
@@ -1792,13 +1970,13 @@ async def asr_stream(websocket: WebSocket):
 
 @app.get("/v1/asr_stream_stats")
 async def asr_stream_stats():
-
+    """诊断用：当前流式会话的状态（语音帧占比、已切段数等）。"""
     return {"sessions": stream_asr.session_stats()}
 
 
 @app.get("/v1/chat_stream")
 async def chat_stream(tail: int = 0):
-
+    """【C10】对话流 SSE：订阅后"先补最近 N 行，再逐行增量推送"。"""
     global _CHAT_LOOP
     import asyncio as _asyncio
     _CHAT_LOOP = _asyncio.get_running_loop()
@@ -1830,7 +2008,7 @@ async def chat_stream(tail: int = 0):
 
 @app.post("/v1/upload_audio")
 async def upload_audio(file: UploadFile = File(...)):
-
+    """接收前端录好的 WAV（16k 单声道），返回识别文本。"""
     data = await file.read()
     try:
         with wave.open(io.BytesIO(data), "rb") as wf:
@@ -1850,11 +2028,11 @@ async def upload_audio(file: UploadFile = File(...)):
 
 
 _tts_warm_at = 0.0
-_TTS_WARM_INTERVAL = 300.0   # 预热有效期（秒）；超过则重新预热，防止连接被服务端回收
+_TTS_WARM_INTERVAL = 300.0
 
 
 async def _warmup_edge_tts(force=False):
-
+    """预热 edge-tts 连接。失败静默——预热只是优化，不该影响正常合成。"""
     global _tts_warm_at
     now = time.time()
     if not force and (now - _tts_warm_at) < _TTS_WARM_INTERVAL:
@@ -1909,7 +2087,7 @@ def _save_voice_profile(prof):
 
 @app.post("/v1/voiceprint/enroll")
 async def voiceprint_enroll(request: Request):
-
+    """注册 cmd 的声纹（multipart 或 raw body，WAV 字节）。"""
     try:
         raw = await request.body()
     except Exception:
@@ -1938,7 +2116,7 @@ async def voiceprint_enroll(request: Request):
 
 @app.get("/v1/voiceprint/profile")
 async def voiceprint_profile():
-
+    """查看当前声纹状态（有没有注册过）。"""
     prof = _load_voice_profile()
     if not prof:
         return {"ok": True, "registered": False,
@@ -1955,12 +2133,12 @@ _TTS_HISTORY_MAX = 12
 
 
 def _norm_for_loop(text):
-
+    """归一化：只留字母数字小写 → 用来比较"是不是同一句话"。"""
     return "".join(ch for ch in str(text or "").lower() if ch.isalnum())
 
 
 def _norm_words(text):
-
+    """按词归一化：小写、剥标点、折叠空白 → 用于词级 trigram 比较。"""
     t = str(text or "")
     t = re.sub(r"\[[^\]\]]{0,40}\]", " ", t)
     t = re.sub(r"[^\w\s'-]", " ", t, flags=re.UNICODE)
@@ -1968,7 +2146,7 @@ def _norm_words(text):
 
 
 def _has_trigram_match(text, ref):
-
+    """text 是否含 ref（或反向）的连续 3 词原序片段 —— 回声强信号。"""
     nw = _norm_words(text).split()
     rw = _norm_words(ref).split()
     if len(nw) < 3 or len(rw) < 3:
@@ -1982,7 +2160,7 @@ def _has_trigram_match(text, ref):
 
 
 def _looks_like_echo(text):
-
+    """判断这段识别文本是不是"她自己的回声"。返回 (是否回环, 依据)。"""
     t = str(text or "").strip()
     if not t:
         return False, ""
@@ -2014,7 +2192,7 @@ def _looks_like_echo(text):
 
 
 def _record_loop_guard(text):
-
+    """回环拦截：记下她刚说出口的话，后面识别到同款文本就丢弃。"""
     try:
         _n = _norm_for_loop(text)
         if len(_n) >= 4:
@@ -2032,7 +2210,7 @@ def _record_loop_guard(text):
 
 
 async def _tts_yield_loop():
-
+    """合成前给 ASR 让一小段路（只让开头 1.2s，不等全程）。"""
     import asyncio
     YIELD_MS = 1.2
     t_wait = time.time()
@@ -2049,7 +2227,7 @@ async def _tts_yield_loop():
 
 @app.post("/v3/stream")
 async def tts_stream(request: Request, text: str = Query(None)):
-
+    """流式 TTS（升级 C1）：边合成边吐 mp3 分块，首块即刻可播。"""
     body = {}
     try:
         body = await request.json()
@@ -2117,7 +2295,7 @@ async def tts_stream(request: Request, text: str = Query(None)):
 
 @app.post("/v3")
 async def tts(request: Request, text: str = Query(None)):
-
+    """文字转语音。中英文自动选声线。"""
     body = {}
     try:
         body = await request.json()
@@ -2190,7 +2368,7 @@ _FILLER = {
 
 @app.post("/v5/check")
 async def memory_check(text: str = Query("")):
-
+    """兼容旧接口的"这句话是否值得记忆"判断。"""
     t = (text or "").strip()
     if len(t) < 5 or t in _FILLER:
         return {"需要检索": "否"}
@@ -2201,7 +2379,7 @@ async def memory_check(text: str = Query("")):
 
 @app.post("/v4/emotion")
 async def ai_emotion(request: Request):
-
+    """前端收完整轮回复后【异步】调用：让 LLM 逐句判情绪，返回表情键数组。"""
     try:
         payload = await request.json()
     except Exception:
@@ -2248,7 +2426,7 @@ _COMPLETE_SYSTEM = (
 
 
 def _sentence_complete(text):
-
+    """判断用户这句话是否【语义上已经说完】。"""
     text = (text or "").strip()
     if not text:
         return True
@@ -2309,7 +2487,7 @@ def _sentence_complete(text):
         dprint(f"[sentence/complete] 判断失败(降级为已说完): {e}", flush=True)
         return True
     finally:
-        if not _f_local:      # 本地路径没占名额，就别去释放（否则闸门计数会被白白减掉）
+        if not _f_local:
             try:
                 import agent_bridge as ab
                 ab._paced_release()
@@ -2319,13 +2497,13 @@ def _sentence_complete(text):
 
 @app.post("/v6/complete")
 async def sentence_complete(text: str = Query("")):
-
+    """前端问「这句话说完了吗」。返回 {"说完": true/false}。"""
     done = _sentence_complete(text)
     return {"说完": done}
 
 
 def _text_of(content):
-
+    """把消息 content（str 或多模态 list）提取成纯文本，供对话历史记录用。图片不进历史。"""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -2339,7 +2517,7 @@ import memory_system
 
 
 def _extract_latest_user_text(messages):
-
+    """从 messages 里取最后一条 user 文本（用于检索触发）。"""
     if not messages:
         return ""
     for m in reversed(messages):
@@ -2355,7 +2533,7 @@ def _extract_latest_user_text(messages):
 
 
 def inject_memory(messages, mode="chat"):
-
+    """把记忆按需注入 system 消息（幂等，带哨兵避免重复）。"""
     if not messages:
         return
     si = next((i for i, m in enumerate(messages) if m.get("role") == "system"), None)
@@ -2392,7 +2570,7 @@ def inject_memory(messages, mode="chat"):
 
 @app.post("/v1/memory/session_end")
 async def memory_session_end(request: Request):
-
+    """程序关闭时调用：把本轮对话整体概括成记忆，并执行遗忘。"""
     try:
         body = await request.json()
         msgs = (body or {}).get("messages") or []
@@ -2410,7 +2588,7 @@ async def memory_session_end(request: Request):
 
 @app.get("/v1/memory/proactive")
 async def memory_proactive():
-
+    """【兼容端点】取回【常驻层 + 1 条可选片段】（常驻层规则 4）。"""
     try:
         resident = memory_system.resident_prompt()
         hint = memory_system.proactive_hint()
@@ -2449,7 +2627,7 @@ async def user_name_set(req: dict | None = None):
 
 @app.get("/v1/health")
 async def health():
-
+    """存活探针 —— 【只说明后端进程活着】，不代表语音链路健康。"""
     return {
         "ok": True,
         "ts": time.time(),
@@ -2461,7 +2639,7 @@ async def health():
 
 @app.get("/v1/stream-health")
 async def stream_health():
-
+    """语音流健康指标 —— 这才是"她还能不能听见你"的真实依据。"""
     m = _STREAM_METRICS
     now = time.time()
     last_audio = float(m.get("last_audio_at") or 0.0)
@@ -2489,7 +2667,7 @@ _VISION_SPEECH_QUEUE: list = []
 
 
 def _get_vision_manager():
-
+    """懒加载视觉管理器（避免启动时因为缺依赖而整个后端起不来）。"""
     global _VISION_MANAGER
     if _VISION_MANAGER is None:
         try:
@@ -2500,20 +2678,32 @@ def _get_vision_manager():
             )
         except Exception as e:
             dprint(f"[vision] 管理器加载失败: {e}", flush=True)
-            _VISION_MANAGER = False     # 记住失败，不再重试
+            _VISION_MANAGER = False
     return _VISION_MANAGER or None
 
 
 def _vision_on_status(evt: dict):
-
+    """视觉链路状态变化。"""
     dprint(f"[vision] {evt.get('state')}"
            + (f" code={evt.get('code')}" if evt.get("code") else "")
            + (f" msg={str(evt.get('message'))[:120]}" if evt.get("message") else ""),
            flush=True)
 
 
-def _vision_on_speech(observation: str, meta: dict):
+_VISION_RECENT_LINES: list = []
 
+
+def _vision_note_spoken(line: str):
+    try:
+        _VISION_RECENT_LINES.append(str(line or "")[:200])
+        while len(_VISION_RECENT_LINES) > 6:
+            _VISION_RECENT_LINES.pop(0)
+    except Exception:
+        pass
+
+
+def _vision_on_speech(observation: str, meta: dict):
+    """视觉观察到显著变化 → 排队等文本模型转成"好奇的台词"。"""
     try:
         import agent_bridge as _ab_cfg
         _speak_ok = bool(_ab_cfg.load_cfg().get("vision", {}).get("free", {}).get("speak_enabled", False))
@@ -2523,6 +2713,32 @@ def _vision_on_speech(observation: str, meta: dict):
         dprint(f"[vision] 视图侧闭嘴（speak_enabled=false）：观察仅进上下文，不开口。"
                f"{observation[:60]}", flush=True)
         return
+
+    try:
+        import curiosity as _cur
+        _ratio = float((meta or {}).get("ratio") or 0.0)
+        _base = float((meta or {}).get("change_threshold") or 0.025)
+        _task_on = False
+        try:
+            import cognition as _cg_c
+            _task_on = bool((_cg_c.snapshot() or {}).get("task_active"))
+        except Exception:
+            pass
+        _cres = _cur.score(observation, ratio=_ratio, base_ratio=_base,
+                           recent=list(_VISION_RECENT_LINES), task_active=_task_on)
+        if not _cur.should_speak(_cres):
+            dprint(f"[curiosity] 未达触发等级 {_cres.get('level')} < "
+                   f"{_cur.cfg().get('min_level')}（{_cres.get('why')}）: "
+                   f"{observation[:60]}", flush=True)
+            return
+        dprint(f"[curiosity] 触发等级 {_cres.get('level')}（{_cres.get('why')}）→ 排队",
+               flush=True)
+        meta = dict(meta or {})
+        meta["curiosity"] = _cres
+    except Exception as _e:
+        dprint(f"[curiosity] 打分异常（保守不开口）: {_e}", flush=True)
+        return
+
     _VISION_SPEECH_QUEUE.append({"text": observation, "meta": meta, "at": time.time()})
     while len(_VISION_SPEECH_QUEUE) > 8:
         _VISION_SPEECH_QUEUE.pop(0)
@@ -2534,14 +2750,14 @@ _VISION_LAST_SPEAK_TS = 0.0
 
 
 _IDLE_LAST_USER_TS = 0.0
-_IDLE_LAST_SPEAK_TS = 0.0         # 上一次"无聊搭话"时间（避免重复骚扰）
+_IDLE_LAST_SPEAK_TS = 0.0
 _IDLE_LAST_SPEAK_TEXT = ""
-_IDLE_PROCESS_START_TS = time.time()   # 冷启动计时基准（进程起来那一刻）
-_IDLE_COLD_SPOKE = False               # 冷启动搭话每进程只允许一次
+_IDLE_PROCESS_START_TS = time.time()
+_IDLE_COLD_SPOKE = False
 
 
 def _mark_user_interact():
-
+    """用户说了话 / 发了文字 → 刷新交互时间戳。"""
     global _IDLE_LAST_USER_TS
     _IDLE_LAST_USER_TS = time.time()
     try:
@@ -2554,7 +2770,7 @@ _VISION_SPEAK_BUDGET = {"window_start": 0.0, "count": 0}
 
 
 def _vision_speak_budget_ok(cap: int, commit: bool = False) -> bool:
-
+    """C9：本小时还有没有开口额度。"""
     now = time.time()
     b = _VISION_SPEAK_BUDGET
     try:
@@ -2575,7 +2791,7 @@ _VISION_LAST_SPOKEN = ""
 
 
 async def _vision_speech_worker():
-
+    """后台协程：把视觉观察转成 Neuro 的话，并通过 /v1/vision_speak 推给前端。"""
     global _VISION_LAST_SPEAK_TS
     while True:
         try:
@@ -2598,7 +2814,9 @@ async def _vision_speech_worker():
 
             try:
                 import arbiter as _arb
-                _vd = _arb.decide("vision", text=obs, source="vision")
+                _lvl = float((((item.get("meta") or {}).get("curiosity") or {})
+                              .get("level")) or 0.0)
+                _vd = _arb.decide("vision", text=obs, source="vision", level=_lvl)
                 if _vd["action"] != "speak":
                     try:
                         import vision_manager as _vm_age
@@ -2651,12 +2869,26 @@ async def _vision_speech_worker():
                 except Exception:
                     pass
                 sysp = (cfg.get("llm") or {}).get("system_prompt") or ""
-                sysp = _apply_user_name(sysp)
                 if sysp:
                     base.insert(0, {"role": "system", "content": sysp})
 
+                _cur = ((item.get("meta") or {}).get("curiosity") or {})
+                _focus = ""
+                if _cur:
+                    _p = _cur.get("parts") or {}
+                    _bits = []
+                    if float(_p.get("change") or 0) >= 0.45:
+                        _bits.append("the screen changed a lot just now")
+                    if float(_p.get("scale") or 0) >= 0.9:
+                        _bits.append("something significant happened on screen "
+                                     "(an error, a new app, a big switch)")
+                    if float(_p.get("relevance") or 0) >= 0.3:
+                        _bits.append("it touches a topic you actually care about")
+                    if _bits:
+                        _focus = ("[Why you looked up] " + "; ".join(_bits) +
+                                  f" (salience {float(_cur.get('level') or 0):.2f}).")
                 line = await asyncio.to_thread(
-                    vp.speak_from_observation, cfg, base, obs_list, max_tokens=300)
+                    vp.speak_from_observation, cfg, base, obs_list, None, 300, _focus)
             except Exception as e:
                 dprint(f"[vision] 转人设回答失败: {e}", flush=True)
                 line = ""
@@ -2691,6 +2923,7 @@ async def _vision_speech_worker():
             if _dropped_dup:
                 continue
             _VISION_LAST_SPOKEN = line
+            _vision_note_spoken(line)
 
             _VISION_LAST_SPEAK_TS = time.time()
             try:
@@ -2706,6 +2939,11 @@ async def _vision_speech_worker():
                 await _broadcast_vision_speak(line, item.get("meta") or {})
             except Exception as e:
                 dprint(f"[vision] 推送失败: {e}", flush=True)
+            try:
+                import social_feedback as _sf
+                _sf.note_spoken("vision", line)
+            except Exception:
+                pass
         except asyncio.CancelledError:
             return
         except Exception as e:
@@ -2716,7 +2954,7 @@ _VISION_SPEAK_SOCKETS: list = []
 
 
 async def _broadcast_vision_speak(line: str, meta: dict):
-
+    """把"她该说的话"推给所有连着的视觉客户端。"""
     log_chat("她说(识图)", line)
     payload = {"type": "vision_speak", "text": line, "meta": meta}
     dead = []
@@ -2735,13 +2973,132 @@ async def _broadcast_vision_speak(line: str, meta: dict):
 _IDLE_WORKER_TASK = None
 
 
-async def _idle_worker():
+async def _initiative_speak_hook(line: str, meta: dict):
+    """initiative 消费端的"真的说话"钩子：推给前端（TTS + Live2D）。"""
+    meta = meta or {}
+    if line:
+        await _broadcast_vision_speak(line, meta)
+        return
+    payload = {"type": "vision_speak", "text": "", "meta": meta}
+    dead = []
+    for ws in list(_VISION_SPEAK_SOCKETS):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        try:
+            _VISION_SPEAK_SOCKETS.remove(ws)
+        except Exception:
+            pass
 
+
+async def _deliver_initiative_line(ev: dict):
+    """兑现一次 speak 冲动：生成一句话并说出。"""
     global _IDLE_LAST_SPEAK_TS, _IDLE_LAST_SPEAK_TEXT, _IDLE_COLD_SPOKE
+    now = time.time()
+    line = await _gen_idle_line()
+    if not line:
+        return
+    _dup_prev = _IDLE_LAST_SPEAK_TEXT
+    try:
+        import cognition as _cg
+        _pa_ts, _pa_text = _cg.last_proactive_info()
+        if _pa_text and not _dup_prev:
+            _dup_prev = _pa_text
+    except Exception:
+        pass
+    if _dup_prev:
+        _prev = set(_dup_prev.lower().split())
+        _cur = set(line.lower().split())
+        if _prev and _cur:
+            _inter = len(_prev & _cur)
+            _union = len(_prev | _cur)
+            if _union and _inter / _union >= 0.6:
+                return
+    try:
+        import initiative as _init
+        ok, why = _init.veto_only_check()
+        if not ok:
+            dprint(f"[initiative] speak 冲动被否决: {why}", flush=True)
+            return
+    except Exception as _e:
+        dprint(f"[initiative] 否决闸异常（保守丢弃）: {_e}", flush=True)
+        return
+    _IDLE_LAST_SPEAK_TEXT = line
+    _IDLE_LAST_SPEAK_TS = now
+    dprint(f"[initiative] speak 冲动→开口: {line[:80]}", flush=True)
+    try:
+        import arbiter as _arb
+        _arb.note_spoke()
+    except Exception:
+        pass
+    try:
+        import reflection as _rf
+        _rf.log_decision("initiative", "speak",
+                         scores={"urge": ev.get("urge", 0.0)},
+                         drives={}, reason="brain_impulse", token="",
+                         text=line[:120])
+    except Exception:
+        pass
+    try:
+        await _broadcast_vision_speak(line, {"source": "initiative",
+                                             "urge": ev.get("urge")})
+        _IDLE_COLD_SPOKE = True
+    except Exception as e:
+        dprint(f"[initiative] 搭话推送失败: {e}", flush=True)
+        return
+    try:
+        import cognition as _cg
+        _cg.neuro_spoke(line, proactive=True)
+    except Exception:
+        pass
+    try:
+        import social_feedback as _sf
+        _sf.note_spoken("initiative", line)
+    except Exception:
+        pass
+
+
+async def _idle_worker():
+    """后台协程：无任务 + 空闲时主动搭话（无聊机制）。"""
+    global _IDLE_LAST_SPEAK_TS, _IDLE_LAST_SPEAK_TEXT, _IDLE_COLD_SPOKE
+    try:
+        import initiative as _init_hook
+        _init_hook.register_speak_hook(_initiative_speak_hook)
+    except Exception as _e:
+        dprint(f"[initiative] 钩子注册失败（回退计时器路径）: {_e}", flush=True)
     while True:
         try:
-            await asyncio.sleep(5.0)
-            # 【唯一裁决者】空闲搭话也走 arbiter（cognition 闸 + 脑的 speak 驱动）
+            await asyncio.sleep(2.0)
+            _init_events = None
+            try:
+                import initiative as _init
+                _init_events = _init.drain_new_events()
+            except Exception:
+                _init_events = None
+            if _init_events is not None:
+                for _ev in _init_events:
+                    _ch = _ev.get("channel")
+                    if _ch == "speak":
+                        await _deliver_initiative_line(_ev)
+                    elif _ch == "act":
+                        try:
+                            import initiative as _init2
+                            _axes = {}
+                            try:
+                                import drive_client as _dc
+                                _axes = _dc.latest_drive_state().axes
+                            except Exception:
+                                pass
+                            _op = _init2.pick_op(_axes)
+                            _res = _init2.run_op(_op, {"vision_manager": _get_vision_manager()})
+                            dprint(f"[initiative] act 冲动 → {_op}: {_res.get('detail')}",
+                                   flush=True)
+                        except Exception as _e2:
+                            dprint(f"[initiative] act 兑现失败: {_e2}", flush=True)
+                continue
+
             try:
                 import arbiter as _arb
                 _vd = _arb.decide("idle", text="", source="idle")
@@ -2823,6 +3180,11 @@ async def _idle_worker():
                 _IDLE_COLD_SPOKE = True
             except Exception as e:
                 dprint(f"[idle] 搭话推送失败: {e}", flush=True)
+            try:
+                import social_feedback as _sf
+                _sf.note_spoken("idle", line)
+            except Exception:
+                pass
         except asyncio.CancelledError:
             return
         except Exception as e:
@@ -2830,7 +3192,7 @@ async def _idle_worker():
 
 
 async def _gen_idle_line() -> str:
-
+    """生成"无聊搭话"的一句台词：视觉观察 + 记忆结合。"""
     try:
         import vision_persona as vp
         import agent_bridge as _ab
@@ -2846,7 +3208,6 @@ async def _gen_idle_line() -> str:
         except Exception:
             pass
         sysp = (cfg.get("llm") or {}).get("system_prompt") or ""
-        sysp = _apply_user_name(sysp)
         if sysp:
             base.insert(0, {"role": "system", "content": sysp})
 
@@ -2901,7 +3262,7 @@ _VISION_FRAME_START_RETRY_AT = 0.0
 
 @app.post("/v1/vision_frame")
 async def vision_frame(request: Request):
-
+    """接收主进程抓的一张 JPEG 帧（Node 内置 http，零依赖）。"""
     global _VISION_FRAME_START_RETRY_AT
     try:
         data = await request.body()
@@ -2958,7 +3319,7 @@ _BRAIN_3D_CACHE = None
 
 @app.post("/v1/mind/event")
 async def mind_event(payload: dict = None):
-
+    """前端把"发生了一件事"告诉脑：interrupt / praise / touch / audio / vision。"""
     p = payload or {}
     kind = str(p.get("kind") or "").lower()
     amp = float(p.get("amp", 0.5) or 0.5)
@@ -2968,6 +3329,12 @@ async def mind_event(payload: dict = None):
         return {"ok": False, "reason": f"arbiter_unavailable:{e}"}
     if kind == "interrupt":
         _arb.on_interrupt()
+        try:
+            import social_feedback as _sf
+            if _sf.note_interrupt():
+                dprint("[feedback] 主动开口被打断 → dismissed", flush=True)
+        except Exception:
+            pass
     elif kind == "praise":
         _arb.on_praise()
     elif kind == "vision":
@@ -2982,7 +3349,7 @@ async def mind_event(payload: dict = None):
 
 @app.get("/v1/brain/viz")
 async def brain_viz(since: int = 0):
-
+    """聊天房的实时放电图：代理 flybridge（同源，免得前端跨源）。"""
     global _BRAIN_VIZ_CACHE
     now = time.time()
     key = int(since or 0)
@@ -3007,7 +3374,7 @@ async def brain_viz(since: int = 0):
 
 @app.get("/v1/brain/3d/points")
 async def brain_3d_points():
-
+    """16,384 个采样神经元的 3D 坐标（一次性，约 210KB 二进制）。"""
     def _fetch():
         import urllib.request as _ureq
         with _ureq.urlopen("http://127.0.0.1:6007/viz3d/points", timeout=3.0) as r:
@@ -3024,7 +3391,7 @@ async def brain_3d_points():
 
 @app.get("/v1/brain/3d/spikes")
 async def brain_3d_spikes(since: int = 0):
-
+    """每帧的放电位图（16,384 bit = 2,048 B/帧，只发新帧）。"""
     global _BRAIN_3D_CACHE
     now = time.time()
     key = int(since or 0)
@@ -3049,7 +3416,7 @@ async def brain_3d_spikes(since: int = 0):
 
 @app.post("/v1/bridge/stop")
 async def bridge_stop():
-
+    """桌面端退出前调用：让果蝇脑先巩固存盘、再退出。"""
     try:
         import asyncio as _aio
         await run_in_threadpool(_bridge_stop)
@@ -3060,7 +3427,7 @@ async def bridge_stop():
 
 @app.get("/v1/mind/status")
 async def mind_status():
-
+    """一眼看清：脑在不在、驱动多少、最近一次裁决为什么。"""
     try:
         import arbiter as _arb
         managed = bool(_BRIDGE_PROC is not None and _BRIDGE_PROC.poll() is None)
@@ -3077,9 +3444,50 @@ async def mind_status():
         return {"ok": False, "reason": str(e)}
 
 
+@app.get("/v1/mind/emergence")
+async def mind_emergence():
+    """"她看起来像有自主性"这件事的可观测面板。"""
+    out = {"ok": True}
+    try:
+        import consolidation as _cons
+        out["continuity"] = {
+            "tomorrow_date": (_cons.status() or {}).get("tomorrow_date"),
+            "tomorrow": _cons.peek_tomorrow(),
+        }
+    except Exception as e:
+        out["continuity"] = {"error": str(e)}
+    try:
+        import arbiter as _arb
+        out["unheard"] = _arb.peek_unheard()
+    except Exception as e:
+        out["unheard"] = {"error": str(e)}
+    try:
+        import curiosity as _cur
+        out["curiosity"] = {"cfg": _cur.cfg(),
+                            "interests": sorted(_cur.interests())[:20]}
+    except Exception as e:
+        out["curiosity"] = {"error": str(e)}
+    try:
+        import adaptation
+        out["learning"] = adaptation.stats()
+    except Exception as e:
+        out["learning"] = {"error": str(e)}
+    try:
+        import social_feedback as _sf
+        out["feedback"] = _sf.stats()
+    except Exception as e:
+        out["feedback"] = {"error": str(e)}
+    try:
+        import initiative as _init
+        out["initiative"] = _init.impulse_state()
+    except Exception as e:
+        out["initiative"] = {"error": str(e)}
+    return _sanitize_json(out)
+
+
 @app.get("/v1/vision/status")
 async def vision_status():
-
+    """视觉链路状态。"""
     mgr = _get_vision_manager()
     if not mgr:
         return {"ok": True, "enabled": False, "reason": "manager_unavailable"}
@@ -3088,7 +3496,7 @@ async def vision_status():
 
 @app.post("/v1/vision/start")
 async def vision_start():
-
+    """启动连续注视（可重复调用，幂等）。"""
     mgr = _get_vision_manager()
     if not mgr:
         return {"ok": False, "reason": "manager_unavailable"}
@@ -3098,7 +3506,7 @@ async def vision_start():
 
 @app.post("/v1/vision/stop")
 async def vision_stop():
-
+    """停止连续注视。"""
     mgr = _get_vision_manager()
     if not mgr:
         return {"ok": True}
@@ -3108,7 +3516,7 @@ async def vision_stop():
 
 @app.post("/v1/vision/ask")
 async def vision_ask(payload: dict = None):
-
+    """在最近一帧画面上提问（免费视觉 API 回答，不是 DeepSeek）。"""
     mgr = _get_vision_manager()
     if not mgr:
         return {"ok": False, "reason": "manager_unavailable"}
@@ -3119,7 +3527,7 @@ async def vision_ask(payload: dict = None):
 
 @app.post("/v1/vision/verify")
 async def vision_verify(payload: dict = None):
-
+    """鼠标操作前/后的视觉校验：确认坐标 (x,y) 处画面上是什么。"""
     mgr = _get_vision_manager()
     if not mgr:
         return {"ok": False, "reason": "manager_unavailable"}
@@ -3132,9 +3540,47 @@ async def vision_verify(payload: dict = None):
     return await mgr.verify_cursor(int(x), int(y))
 
 
+@app.post("/v1/vision/locate_cursor")
+async def vision_locate_cursor(payload: dict = None):
+    """【视觉自判】让眼睛自己找出 Neuro 的粉色光标在哪、指着什么。"""
+    mgr = _get_vision_manager()
+    if not mgr:
+        return {"ok": False, "reason": "manager_unavailable"}
+    return await mgr.locate_cursor()
+
+
+
+@app.get("/v1/retina/status")
+async def retina_status():
+    """视网膜双视野状态（屏幕 + 摄像头）。"""
+    out = {"ok": True}
+    try:
+        import retina as _r
+        out["screen"] = _r.latest()
+    except Exception as e:
+        out["screen"] = {"error": str(e)[:120]}
+    try:
+        import camera_feed as _c
+        out["camera"] = _c.status()
+    except Exception as e:
+        out["camera"] = {"error": str(e)[:120]}
+    return _sanitize_json(out)
+
+
+@app.post("/v1/retina/source")
+async def retina_source(payload: dict = None):
+    """切换视野来源：screen | camera | both（摄像头直输入大脑，不走 VLM）。"""
+    try:
+        import camera_feed as _c
+        src = (payload or {}).get("source") or "screen"
+        return _c.set_source(src)
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+
+
 @app.get("/v1/vision/observations")
 async def vision_observations():
-
+    """取回当前的视觉观察（调试/前端展示用）。"""
     mgr = _get_vision_manager()
     if not mgr:
         return {"ok": True, "observations": []}
@@ -3145,7 +3591,7 @@ async def vision_observations():
 
 @app.websocket("/v1/vision_frames")
 async def vision_frames(websocket: WebSocket):
-
+    """接收桌面帧的 WebSocket。"""
     await websocket.accept()
     mgr = _get_vision_manager()
     if not mgr:
@@ -3163,7 +3609,6 @@ async def vision_frames(websocket: WebSocket):
 
     frames = 0
     last_report = 0.0
-    # 运行中补填 API Key 后的 start() 重试节流（见下方帧循环里的说明）。
     _vision_start_retry_at = 0.0
     try:
         while True:
@@ -3219,7 +3664,7 @@ async def vision_frames(websocket: WebSocket):
 
 @app.websocket("/v1/vision_speak")
 async def vision_speak_ws(websocket: WebSocket):
-
+    """前端订阅通道：接收"她该说的话"。"""
     await websocket.accept()
     _VISION_SPEAK_SOCKETS.append(websocket)
     try:
@@ -3260,7 +3705,7 @@ async def vision_speak_ws(websocket: WebSocket):
 
 @app.get("/v1/memory/context")
 async def memory_context():
-
+    """取回【常驻层】文本，供启动时加载（对话路径的记忆注入已改由后端按轮检索完成）。"""
     try:
         ctx = memory_system.resident_prompt()
         dprint(f"[memory] 常驻层已读取 {len(ctx)} 字", flush=True)
@@ -3290,7 +3735,7 @@ async def memory_recall(request: Request):
 
 @app.post("/v1/memory/forget")
 async def memory_forget():
-
+    """手动执行一次遗忘整理。"""
     try:
         kept, removed = memory_system.forget()
         return {"status": "success", "kept": kept, "removed": removed}
@@ -3308,8 +3753,28 @@ except Exception as e:
     agent_bridge = None
 
 
-def _stream_chat_enabled():
+@app.post("/v1/agent_cursor")
+async def v1_agent_cursor(request: Request):
+    """接收 Neuro 粉色光标的实时坐标（由独立置顶窗口经主进程上报）。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        x = int(body.get("x"))
+        y = int(body.get("y"))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad coordinates"}
+    if agent_bridge is not None:
+        try:
+            agent_bridge.set_pink_cursor(x, y)
+        except Exception:
+            pass
+    return {"ok": True}
 
+
+def _stream_chat_enabled():
+    """config.json 的 llm.stream_chat 开关（缺省 = 开）。"""
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             v = (json.load(f).get("llm") or {}).get("stream_chat")
@@ -3326,7 +3791,7 @@ def _log_reply(messages, final):
 
 @app.post("/v1/translate")
 async def v1_translate(request: Request):
-    """返回: { ok: true, text: 译文 } 或 { ok: false, error: "..." }"""
+    """聊天房「译」按钮用的轻量翻译：中↔英互译，不污染主对话状态。"""
     try:
         body = await request.json()
     except Exception:
@@ -3336,7 +3801,6 @@ async def v1_translate(request: Request):
         return {"ok": False, "error": "没有要翻译的文字"}
     target = str((body or {}).get("target") or "").strip().lower()
     if target not in ("zh", "en"):
-        # 自动判断：含中文 → 译成英文；否则译成中文
         target = "en" if any('\u4e00' <= ch <= '\u9fff' for ch in text) else "zh"
     if len(text) > 4000:
         text = text[:4000]
@@ -3554,6 +4018,21 @@ async def v2_chat_completions(request: Request):
     except Exception as _e:
         dprint(f"[vision] 主对话注入失败（忽略）: {_e}", flush=True)
 
+    try:
+        import consolidation as _cons
+        _carry = _cons.claim_tomorrow()
+        if _carry:
+            _si = next((i for i, m in enumerate(messages)
+                        if isinstance(m, dict) and m.get("role") == "system"), None)
+            if _si is None:
+                messages.insert(0, {"role": "system", "content": _carry})
+            else:
+                messages[_si]["content"] = (
+                    (messages[_si].get("content") or "") + "\n\n" + _carry).strip()
+            dprint("[continuity] 本轮注入『昨天想好的事』", flush=True)
+    except Exception as _e:
+        dprint(f"[continuity] 明日意图注入失败（忽略）: {_e}", flush=True)
+
 
     _arb_vd = None
     try:
@@ -3565,23 +4044,44 @@ async def v2_chat_completions(request: Request):
         _kind = "idle" if _mem_mode == "proactive" else "reply"
         _arb_vd = _arb.decide(_kind, text=_last_user_txt, addressing=_is_addr,
                               command=_is_cmd)
+        try:
+            import social_feedback as _sf
+            _fb = _sf.note_user_text(_last_user_txt)
+            if _fb:
+                dprint(f"[feedback] 上次主动开口 → {_fb}", flush=True)
+        except Exception:
+            pass
         _arb.on_user_spoke(_last_user_txt, addressing=_is_addr)
         _arb.on_user_text(_last_user_txt)
         _arb.on_speech(_last_user_txt, 0.7)
         dprint(f"[mind] {_kind} → 脑开关={_arb_vd['action']} "
                f"({_arb_vd['reason']}) drive={_arb_vd['drive']}"
-               f"{' user' if _is_cmd else ''}{' addr' if _is_addr else ''}", flush=True)
+               f"{' cmd' if _is_cmd else ''}{' addr' if _is_addr else ''}", flush=True)
         if _arb_vd["action"] != "speak":
             _arb.remember_unheard(_last_user_txt)
 
             async def _quiet_gen():
+                _unh = 0
+                try:
+                    _unh = len(_arb.peek_unheard())
+                except Exception:
+                    pass
                 yield agent_bridge.sse_event(
-                    {"silence": {"action": _arb_vd["action"], "reason": _arb_vd["reason"]}})
+                    {"silence": {"action": _arb_vd["action"],
+                                 "reason": _arb_vd["reason"],
+                                 "drive": round(float(_arb_vd.get("drive") or 0.0), 3),
+                                 "held": _unh}})
                 yield "data: [DONE]\n\n"
 
             return StreamingResponse(_quiet_gen(), media_type="text/event-stream",
                                      headers={"Cache-Control": "no-cache",
                                               "X-Accel-Buffering": "no"})
+        try:
+            _n_cleared = _arb.clear_unheard()
+            if _n_cleared:
+                dprint(f"[continuity] 已开口，清掉 {_n_cleared} 条『听见没回』", flush=True)
+        except Exception:
+            pass
     except Exception as _e:
         dprint(f"[mind] 状态注入失败（忽略）: {_e}", flush=True)
 
@@ -3596,7 +4096,7 @@ async def v2_chat_completions(request: Request):
         _sentinel = object()
 
         def _stream_producer(q):
-
+            """后台线程：跑阻塞的 chat_stream，逐事件塞队列，结束放哨兵。"""
             try:
                 for ev in agent_bridge.chat_stream(body):
                     q.put(ev)
@@ -3731,7 +4231,7 @@ async def v2_chat_completions(request: Request):
 
 
 def _record_conv_history(messages, final):
-
+    """把本轮 user/assistant 纯文本写进对话历史，供 ASR 纠错复用（修正 hear↔help 这类同音误识）。"""
     global _conv_history, _conv_history_lock
     if _conv_history_lock is None:
         _conv_history_lock = threading.Lock()

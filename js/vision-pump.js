@@ -6,7 +6,6 @@ const { desktopCapturer, screen } = require('electron')
 
 const _vdiag = (...args) => {
   try {
-    
     const f = path.join(__dirname, '..', 'logs', 'backend_diag.log')
     fs.mkdirSync(path.dirname(f), { recursive: true })
     fs.appendFileSync(f, '[' + new Date().toTimeString().slice(0, 8) + '] [vision] ' + args.join(' ') + '\n')
@@ -23,6 +22,8 @@ class VisionFramePump {
     this.enabled = !!opts.enabled
     this.protectWindows = typeof opts.protectWindows === 'function'
         ? opts.protectWindows : null
+    this.selfMaskRects = typeof opts.selfMaskRects === 'function'
+        ? opts.selfMaskRects : null
 
     this.timer = null
     this.running = false
@@ -41,7 +42,7 @@ class VisionFramePump {
     return {
       enabled: this.enabled,
       running: this.running,
-      connected: this.running,
+      connected: this.running,          
       framesSent: this._framesSent,
       framesSkipped: this._framesSkipped,
       errors: this._errors,
@@ -108,7 +109,6 @@ class VisionFramePump {
     const tw = Math.max(1, Math.round(box.width))
     const th = Math.max(1, Math.round(box.height))
 
-    try { if (this.protectWindows) this.protectWindows(true) } catch (e) {   }
     let _sources = null
     let _srcErr = null
     try {
@@ -120,8 +120,6 @@ class VisionFramePump {
       _sources = sources
     } catch (e) {
       _srcErr = e
-    } finally {
-      try { if (this.protectWindows) this.protectWindows(false) } catch (e) {   }
     }
     if (_srcErr) throw _srcErr
 
@@ -138,7 +136,19 @@ class VisionFramePump {
       return
     }
 
-    const buf = src.thumbnail.toJPEG(this.quality)
+    const thumb = src.thumbnail
+    const size = thumb.getSize()
+
+    let bmp = null
+    if (size.width && size.height) {
+      bmp = thumb.toBitmap()
+      const _mask = this.selfMaskRects && this.selfMaskRects()
+      if (_mask && _mask.length) {
+        this._paintMask(bmp, size, _mask)
+      }
+    }
+
+    const buf = bmp ? this._encodeMasked(bmp, size) : src.thumbnail.toJPEG(this.quality)
     if (!buf || !buf.length) return
 
     const hash = crypto.createHash('md5').update(buf).digest('hex')
@@ -149,15 +159,12 @@ class VisionFramePump {
     }
     this._lastHash = hash
 
-    const thumb = src.thumbnail
-    const size = thumb.getSize()
-    if (size.width && size.height) {
-      const bmp = thumb.toBitmap()
+    if (bmp) {
       const prev = this._lastThumb
       if (prev && prev.width === size.width && prev.height === size.height
           && prev.buf.length === bmp.length) {
         let diff = 0
-        const step = 4 * 7
+        const step = 4 * 7   
         let n = 0
         for (let i = 0; i < bmp.length; i += step) {
           diff += Math.abs(bmp[i] - prev.buf[i])
@@ -177,6 +184,47 @@ class VisionFramePump {
     this._postFrame(buf)
     this._maybeReport()
   }
+
+  _paintMask(bmp, size, rects) {
+    const W = size.width | 0
+    const H = size.height | 0
+    if (!W || !H) return
+    for (let r = 0; r < rects.length; r++) {
+      const rc = rects[r]
+      if (!rc) continue
+      let x0 = Math.round(Number(rc.x) || 0)
+      let y0 = Math.round(Number(rc.y) || 0)
+      let x1 = x0 + Math.round(Number(rc.w) || 0)
+      let y1 = y0 + Math.round(Number(rc.h) || 0)
+      if (x1 <= x0 || y1 <= y0) continue
+      if (x0 < 0) x0 = 0
+      if (y0 < 0) y0 = 0
+      if (x1 > W) x1 = W
+      if (y1 > H) y1 = H
+      for (let y = y0; y < y1; y++) {
+        let o = (y * W + x0) * 4
+        for (let x = x0; x < x1; x++) {
+          bmp[o] = 0; bmp[o + 1] = 0; bmp[o + 2] = 0; bmp[o + 3] = 255
+          o += 4
+        }
+      }
+    }
+  }
+
+    _encodeMasked(bmp, size) {
+        try {
+            const { nativeImage } = require('electron')
+            const img = nativeImage.createFromBitmap(bmp, { width: size.width, height: size.height })
+            if (!img || img.isEmpty()) {
+                _vdiag('遮罩编码失败（createFromBitmap 返回空图），退回原图')
+                return null
+            }
+            return img.toJPEG(this.quality)
+        } catch (e) {
+            _vdiag('遮罩编码失败（退回原图）:', e && e.message)
+            return null
+        }
+    }
 
   _maybeReport() {
     const now = Date.now()

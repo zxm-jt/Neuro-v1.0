@@ -2,11 +2,19 @@ const fs = require('fs')
 const path = require('path')
 const os = require('os')
 const http = require('http')
+const { pathToFileURL } = require('url')
 const { BrowserWindow, screen } = require('electron')
 
 const _ROOM_HTML_FILE = path.join(os.tmpdir(), 'neuro_room_' + process.pid + '.html')
 const ROOM_HTML_PATH = path.join(__dirname, 'chatroom.html')
 const TERM_PRELOAD = path.join(__dirname, 'console-preload.js')
+
+function _absolutizeRelRefs(html, baseDir) {
+    return String(html).replace(/(src|href)="([^"]+)"/g, (m, attr, ref) => {
+        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ref) || ref.startsWith('/') || ref.startsWith('#')) return m
+        return attr + '="' + pathToFileURL(path.resolve(baseDir, ref)).href + '"'
+    })
+}
 
 function _validateRoomHtml(html) {
     const blocks = [...String(html).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])
@@ -23,7 +31,7 @@ function _writeRoomHtml() {
     try {
         const html = fs.readFileSync(ROOM_HTML_PATH, 'utf8')
         _validateRoomHtml(html)
-        fs.writeFileSync(_ROOM_HTML_FILE, html, 'utf8')
+        fs.writeFileSync(_ROOM_HTML_FILE, _absolutizeRelRefs(html, __dirname), 'utf8')
         return _ROOM_HTML_FILE
     } catch (e) {
         console.error('[room] ChatRoom HTML 准备失败:', e && e.message)
@@ -55,19 +63,12 @@ function readLines(file, filter) {
 function lastSessionMarkIndex(lines) {
     for (let i = lines.length - 1; i >= 0; i--) {
         if (SESSION_MARK_RE.test(lines[i])) {
-            if (i >= lines.length - 1) continue;
+            if (i >= lines.length - 1) continue;   
             return i
         }
     }
-    
     return -1
 }
-
-
-
-
-
-
 
 function buildRoomChat(lines) {
     const cur = lastSessionMarkIndex(lines)
@@ -99,10 +100,8 @@ class ChatRoom {
         this.backendUrl = opts.backendUrl || 'http://127.0.0.1:6006/v1/vision/status'
         this.onClose = opts.onClose || null
         this.onSetHumanity = opts.onSetHumanity || null
-        
         this.humanity = opts.humanity != null ? opts.humanity : null
         this.onPickBg = opts.onPickBg || null
-        
         this.bgUrl = opts.bgUrl || ''
         this.getExitLines = opts.getExitLines || null
     }
@@ -154,13 +153,12 @@ class ChatRoom {
             e.preventDefault()
             this._quitting = true
             if (this.onClose) this.onClose()
-            else win.destroy()
+            else win.destroy()   
         })
         win.on('page-title-updated', (e, title) => {
             const m = /^__NEURO_ROOM__:(humanity|pin|close|bg):(.+)$/.exec(String(title || ''))
             if (m) {
                 e.preventDefault()
-                
                 const _arg = String(m[2]).replace(/:\d+$/, '')
                 if (m[1] === 'humanity') {
                     if (this.onSetHumanity) this.onSetHumanity(_arg)
@@ -175,16 +173,10 @@ class ChatRoom {
                         try { this.win.destroy() } catch (e2) {   }
                     }
                 } else if (m[1] === 'bg') {
-                    
                     if (this.onPickBg) this.onPickBg(_arg)
                 }
             }
         })
-        try {
-            if (this.protect && typeof win.setContentProtection === 'function') {
-                win.setContentProtection(true)
-            }
-        } catch (e) {   }
         win.setMenu(null)
         const htmlFile = _writeRoomHtml()
         if (htmlFile) win.loadFile(htmlFile)
@@ -192,7 +184,6 @@ class ChatRoom {
             try { win.moveTop(); win.focus() } catch (e) {   }
             try { win.webContents.executeJavaScript('window.__bindControls && window.__bindControls()') }
             catch (e) {   }
-            
             if (this.humanity != null) {
                 try {
                     win.webContents.executeJavaScript(
@@ -227,9 +218,9 @@ class ChatRoom {
         const ty = area.y
         const anchorX = area.x
         const anchorY = area.y + area.height
-        const DUR = 520
+        const DUR = 520   
         const t0 = Date.now()
-        const ease = (p) => 1 - Math.pow(1 - p, 3)
+        const ease = (p) => 1 - Math.pow(1 - p, 3)   
         const step = () => {
             if (!win || win.isDestroyed()) return
             const p = Math.min(1, (Date.now() - t0) / DUR)
@@ -278,7 +269,6 @@ class ChatRoom {
     }
 
     _startChatStream() {
-        
         this._sseClosed = false
         if (this._sseTimer) { clearTimeout(this._sseTimer); this._sseTimer = null }
         if (this._sseReq) { try { this._sseReq.destroy() } catch (e) {} this._sseReq = null }
@@ -306,8 +296,8 @@ class ChatRoom {
                     while ((idx = buf.indexOf('\n\n')) >= 0) {
                         const block = buf.slice(0, idx)
                         buf = buf.slice(idx + 2)
-                        if (!block.startsWith('data: ')) continue
-                        this._tickSoon()
+                        if (!block.startsWith('data: ')) continue   
+                        this._tickSoon()                            
                     }
                 })
                 res.on('end', scheduleRetry)
@@ -328,7 +318,6 @@ class ChatRoom {
         if (this._tickSoonTimer) { clearTimeout(this._tickSoonTimer); this._tickSoonTimer = null }
     }
 
-    
     _tickSoon() {
         if (this._tickSoonTimer) return
         this._tickSoonTimer = setTimeout(() => {

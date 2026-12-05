@@ -94,7 +94,7 @@
       "2xl": { "value": "28px", "type": "dimension" }
     },
     "leading": {
-      "tight": { "value": "1.05", "type": "number", "comment": "字幕行距（现有值，用户要求行距小）" },
+      "tight": { "value": "1.05", "type": "number", "comment": "字幕行距" },
       "body": { "value": "1.5", "type": "number" },
       "chip": { "value": "1.0", "type": "number" }
     },

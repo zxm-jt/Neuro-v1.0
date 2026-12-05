@@ -122,7 +122,6 @@ function parseKeyCombo(keys) {
         return { ok: false, error: '不认识的按键：' + keyToken };
     }
 
-    
     let prefix = '';
     for (const name of MODIFIER_ORDER) {
         if (mods.includes(name)) prefix += KEY_MODIFIERS[name];
@@ -184,7 +183,7 @@ function validateDesktopCmd(user) {
     }
 
     if (op === 'mouse_scroll') {
-        const e = only(['amount', 'direction']);
+        const e = only(['amount', 'direction', 'x', 'y']);
         if (e) return fail(e);
         if (!isInt(raw.amount) || raw.amount < 1 || raw.amount > MAX_SCROLL_STEPS) {
             return fail('mouse_scroll 的 amount 必须是 1~' + MAX_SCROLL_STEPS + ' 的整数');
@@ -196,7 +195,12 @@ function validateDesktopCmd(user) {
             }
             direction = raw.direction;
         }
-        return { ok: true, op: op, args: { amount: raw.amount, direction: direction }, error: null };
+        const args = { amount: raw.amount, direction: direction };
+        if (raw.x !== undefined || raw.y !== undefined) {
+            if (!coord(raw.x) || !coord(raw.y)) return fail('mouse_scroll 的坐标必须是整数');
+            args.x = raw.x; args.y = raw.y;
+        }
+        return { ok: true, op: op, args: args, error: null };
     }
 
     if (op === 'key_press') {
@@ -228,7 +232,6 @@ function validateDesktopCmd(user) {
         return { ok: true, op: op, args: { text: raw.text, im: raw.im || 'auto' }, error: null };
     }
 
-    
     const e = only([]);
     if (e) return fail(e);
     return { ok: true, op: op, args: {}, error: null };
@@ -278,7 +281,6 @@ function psClipboardPaste(text) {
         + "Write-Output 'PASTED';";
 }
 
-
 function textNeedsClipboard(text) {
     return /[\u3400-\u9fff\uF900-\uFAFF]/.test(String(text == null ? '' : text));
 }
@@ -319,7 +321,7 @@ function buildPowerShellCommand(op, args) {
         const up = { left: MOUSEEVENTF.LEFTUP, right: MOUSEEVENTF.RIGHTUP, middle: MOUSEEVENTF.MIDDLEUP }[a.button || 'left'];
         let s = psMousePrelude();
         if (typeof a.x === 'number' && typeof a.y === 'number') {
-            
+
             s += "$tx=" + a.x + ";$ty=" + a.y + ";"
                 + "$cx=$tx;$cy=$ty;$p=New-Object NCtl+NPoint;$hit=$false;"
                 + "for($i=0;$i -lt 3;$i++){"
@@ -406,7 +408,6 @@ class SeenCommandIds {
         this.order = [];
     }
 
-    
     accept(id) {
         const key = String(id);
         if (!key) return false;
@@ -465,7 +466,7 @@ function installCommandRouter(opts) {
     const backendUrl = String(options.backendUrl || 'http://127.0.0.1:6006/v2').replace(/\/+$/, '');
     const log = typeof options.log === 'function' ? options.log : function () { };
     const onSpoken = typeof options.onSpoken === 'function' ? options.onSpoken : null;
-    
+
     const visionVerifyUrl = String(options.visionVerifyUrl || '').trim();
     const maxAgeSeconds = options.maxAgeSeconds || 30;
     const seen = new SeenCommandIds(options.maxSeenIds || 200);
@@ -506,9 +507,7 @@ function installCommandRouter(opts) {
                     },
                 }),
             });
-            
-            
-            
+
             if (resp && resp.ok && resp.body && typeof resp.body.getReader === 'function') {
                 (async () => {
                     try {
@@ -557,7 +556,6 @@ function installCommandRouter(opts) {
             return;
         }
 
-        
         const ts = Number(cmd.ts || 0);
         if (ts && (Date.now() / 1000 - ts) > maxAgeSeconds) {
             log('[desktop] 过期指令已丢弃: ' + id);
