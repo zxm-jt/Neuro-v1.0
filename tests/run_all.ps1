@@ -23,9 +23,10 @@ Set-Location $root
 
 $node = Join-Path $root 'node\node.exe'
 $py = Join-Path $root 'python\python.exe'
+if (-not (Test-Path $py)) { $py = Join-Path $root 'python\Scripts\python.exe' }
 if (-not (Test-Path $node)) { $node = 'node' }
 if (-not (Test-Path $py)) { $py = 'python' }
-# Windows 默认 GBK 控制台会把测试里的 ✓/中文转义符号打成 UnicodeEncodeError
+# GBK consoles mangle check marks / CJK; force UTF-8 output.
 $env:PYTHONIOENCODING = 'utf-8'
 
 $fail = 0
