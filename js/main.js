@@ -121,10 +121,6 @@ function resolvePython() {
         { path: path.join(app.getAppPath(), 'python', 'Scripts', 'python.exe'), why: '盘内自带 Python(Scripts)' },
         { path: path.join(app.getAppPath(), 'py', 'python.exe'), why: '盘内 py 目录' },
     );
-    candidates.push({
-        path: 'C:\\Users\\<YOUR_USER>\\.workbuddy\\binaries\\python\\envs\\default\\Scripts\\python.exe',
-        why: '本机 venv',
-    });
     for (const name of ['python', 'python3']) {
         try {
             const r = require('child_process').spawnSync('where', [name], { windowsHide: true });

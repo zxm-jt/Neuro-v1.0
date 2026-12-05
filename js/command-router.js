@@ -10,17 +10,19 @@ const DESKTOP_OPS = [
     'get_cursor_pos',
 ];
 
+const USER_PROGRAMS = require('path').join(require('os').homedir(), 'AppData', 'Local', 'Programs');
+
 const LAUNCH_APP_MAP = {
-    workbuddy: 'C:\\Users\\<YOUR_USER>\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe',
+    workbuddy: require('path').join(USER_PROGRAMS, 'WorkBuddy', 'WorkBuddy.exe'),
     '微信': 'C:\\Program Files (x86)\\Tencent\\WeChat\\WeChat.exe',
     wechat: 'C:\\Program Files (x86)\\Tencent\\WeChat\\WeChat.exe',
     edge: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     '浏览器': 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     explorer: 'C:\\Windows\\explorer.exe',
     '资源管理器': 'C:\\Windows\\explorer.exe',
-    'deepseek harness': 'C:\\Users\\<YOUR_USER>\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe',
-    deepseek: 'C:\\Users\\<YOUR_USER>\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe',
-    harness: 'C:\\Users\\<YOUR_USER>\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe',
+    'deepseek harness': require('path').join(USER_PROGRAMS, 'DeepSeek Harness', 'DeepSeek Harness.exe'),
+    deepseek: require('path').join(USER_PROGRAMS, 'DeepSeek Harness', 'DeepSeek Harness.exe'),
+    harness: require('path').join(USER_PROGRAMS, 'DeepSeek Harness', 'DeepSeek Harness.exe'),
 };
 const KNOWN_LAUNCH_NAMES = Object.keys(LAUNCH_APP_MAP);
 

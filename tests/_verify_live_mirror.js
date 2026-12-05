@@ -21,6 +21,7 @@ function grab(name) {
 
 const code = [
     'var __typer = { idx:-1, words:[], body:"", shown:0, frozen:true, lineSig:"", mode:"fixed" };',
+    'var __cut = null;',
     'var __liveMismatch = false;',
     'var __ttsEverPlaying = true;',
     'var __tokCache = Object.create(null); var __tokCacheN = 0;',

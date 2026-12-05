@@ -9,7 +9,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Python 不认 /d/z/... 这种 POSIX 路径，转成 D:/z/...
+# Python 不认 POSIX 风格路径（/d/...），pwd -W 转成 Windows 风格（D:/...）
 ROOT_WIN="$(cd "$ROOT" && pwd -W 2>/dev/null || echo "$ROOT")"
 SETTINGS="$ROOT_WIN/.claude/settings.json"
 PY="${NEURO_PY:-python}"
