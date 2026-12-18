@@ -18,5 +18,5 @@ if not exist "%~dp0node_modules\electron\dist\electron.exe" (
     pause
     exit /b 1
 )
-"%~dp0node_modules\electron\dist\electron.exe" . --disable-gpu --disable-gpu-compositing --no-sandbox >> "%~dp0logs\electron_console.log" 2>&1
+"%~dp0node_modules\electron\dist\electron.exe" . --use-angle=swiftshader --use-gl=angle --no-sandbox >> "%~dp0logs\electron_console.log" 2>&1
 exit /b

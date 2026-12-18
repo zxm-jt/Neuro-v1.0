@@ -36,3 +36,11 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---- 凭据 / 登录态兜底（2026-12-18） ----
+*sessdata*
+bili_qr.json
+*.cookie
+*_cookie.json
+.claude/
+.env
