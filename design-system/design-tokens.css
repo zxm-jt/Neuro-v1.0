@@ -1,9 +1,21 @@
-:root {
+/* ============================================================================
+ * Neuro 桌宠 · 语音交互状态可视化 — Design Tokens (CSS 变量)
+ * ----------------------------------------------------------------------------
+ * 前端直接 @import 或 <link> 引入。组件样式禁止写裸色值，一律 var(--...)。
+ * 层级：primitive(A1) → semantic(A2) → component(B/C)
+ * 唯一例外：#fff / #000 可直接使用。
+ *
+ * 【为什么覆盖层底是透明】这是 Electron 透明无边框窗口，盖在用户桌面上；
+ * 任何不透明底色都会挡住桌面 —— 所以 --bg 必须是 transparent，
+ * 只在"控件本身"（输入条/胶囊）才用不透明 surface。
+ * ========================================================================== */
 
+:root {
+  /* ---------- A1 primitive ---------- */
   --pink-100: #FFE4EF;
   --pink-300: #FFB3D1;
   --pink-500: #FF6FA8;
-  --pink-600: #FF5FA2;
+  --pink-600: #FF5FA2;   /* 现有品牌色，保留 */
   --pink-700: #E14E8B;
 
   --ink-900: #14141C;
@@ -20,6 +32,7 @@
   --coral: #FF7A6B;
   --skygray: #6FA8DC;
 
+  /* ---------- A2 semantic ---------- */
   --bg: transparent;
   --surface: var(--ink-900);
   --surface-soft: var(--ink-800);
@@ -39,6 +52,7 @@
   --warn: #D97706;
   --danger: #DC2626;
 
+  /* ---------- 状态语义色（互斥，同屏只出现一个） ---------- */
   --state-idle: var(--pink-300);
   --state-listening: var(--mint);
   --state-thinking: var(--apricot);
@@ -48,6 +62,7 @@
   --state-vision: var(--skygray);
   --state-ring-underlay: rgba(0, 0, 0, 0.55);
 
+  /* ---------- 排版 ---------- */
   --font-display: 'NeuroSub', 'NeuroSubCJK', 'SIMYOU', '幼圆', 'Microsoft YaHei', sans-serif;
   --font-ui: 'NeuroSubBaloo', 'NeuroSubCJK', 'Microsoft YaHei', sans-serif;
   --font-mono: ui-monospace, 'Cascadia Mono', 'Consolas', monospace;
@@ -63,6 +78,7 @@
   --leading-body: 1.5;
   --leading-chip: 1.0;
 
+  /* ---------- 间距（4px 网格） ---------- */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -73,15 +89,18 @@
   --space-10: 40px;
   --space-12: 48px;
 
+  /* ---------- 圆角 ---------- */
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-pill: 9999px;
 
+  /* ---------- 层级 ---------- */
   --elev-flat: none;
   --elev-ring: 0 0 0 1px rgba(255, 255, 255, 0.10);
   --elev-raised: 0 4px 18px rgba(0, 0, 0, 0.45);
 
+  /* ---------- 动效 ---------- */
   --motion-instant: 90ms;
   --motion-fast: 150ms;
   --motion-base: 220ms;
@@ -91,13 +110,16 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-receipt: cubic-bezier(0.34, 0.6, 0.4, 1);
 
+  /* ---------- 无障碍 ---------- */
   --focus-ring: 0 0 0 3px rgba(255, 111, 168, 0.55);
   --focus-offset: 2px;
 
+  /* ---------- 布局 ---------- */
   --safe-gutter: 24px;
   --subtitle-width: 44vw;
   --subtitle-maxheight: 62vh;
 
+  /* ---------- 组件 ---------- */
   --ring-size: 180px;
   --ring-stroke: 3px;
   --ring-track: 1px;
@@ -110,20 +132,30 @@
   --bracket-inset: 10px;
   --bracket-opacity: 0.28;
 
-  --link: var(--skygray);
-  --link-soft: rgba(111, 168, 220, 0.14);
-  --panel-surface: var(--ink-800);
-  --panel-surface-raised: var(--ink-700);
+  /* ---------- C-extension：手机↔电脑联动通道（Phase 2 扩展，颜好看 2026-11-06） ---------- */
+  /* 复用既有马卡龙家族，不引入新色相。雾蓝(skygray)作「手机通道色」，
+     连接/同步/新项指示统一用它，与状态环的粉/杏黄在时空上互斥，不冲突。 */
+  --link: var(--skygray);                       /* #6FA8DC 手机通道色 */
+  --link-soft: rgba(111, 168, 220, 0.14);      /* 面板分区底 / 新到达高亮底 */
+  --panel-surface: var(--ink-800);              /* 同步面板底（实心，不毛玻璃） */
+  --panel-surface-raised: var(--ink-700);       /* 面板卡片底 */
   --panel-width: 320px;
   --panel-width-collapsed: 56px;
   --panel-gutter: var(--safe-gutter);
 
-  --link-active: var(--skygray);
-  --link-idle: var(--gray-500);
-  --link-syncing: var(--skygray);
-  --state-failed: var(--danger);
+  /* 手机通道状态（连接/同步/离线）——对应 WS /v1/link/events 的 bot_status 等。
+     命名对应架构师约定的 token-status-link-*；复用既有色相，不引入新色相、无渐变。 */
+  --link-active: var(--skygray);                  /* bot 在线、通道正常（雾蓝） */
+  --link-idle: var(--gray-500);                   /* 通道离线 bot_status=down（灰） */
+  --link-syncing: var(--skygray);                 /* 同步中（雾蓝 + 脉冲） */
+  --state-failed: var(--danger);                  /* F6 指令执行失败态；复用 danger 语义，区别于 interrupted(珊瑚) */
 }
 
+/* ============================================================================
+ * 状态类：把语义色挂到 :root 上的 --state-current
+ * 由 JS 在 <body data-state="listening"> 上切换一个属性即可驱动全部视觉。
+ * 状态互斥 —— 一次只有一个生效，因此不违反「每屏≤2处强调色」。
+ * ========================================================================== */
 body[data-state="idle"]        { --state-current: var(--state-idle);        --state-opacity: 0.30; }
 body[data-state="listening"]   { --state-current: var(--state-listening);   --state-opacity: 1;    }
 body[data-state="thinking"]    { --state-current: var(--state-thinking);    --state-opacity: 1;    }
@@ -133,10 +165,17 @@ body[data-state="muted"]       { --state-current: var(--state-muted);       --st
 body[data-state="vision"]      { --state-current: var(--state-vision);      --state-opacity: 0.85; }
 body[data-state="failed"]       { --state-current: var(--state-failed);      --state-opacity: 1; }
 
+/* 手机通道状态：由 JS 写 <body data-link="online|syncing|offline"> 驱动连接胶囊/字幕，
+   与 data-state（语音状态环）正交，互不干扰。 */
 body[data-link="online"]   { --link-current: var(--link-active); }
 body[data-link="syncing"]  { --link-current: var(--link-syncing); }
 body[data-link="offline"]  { --link-current: var(--link-idle); }
 
+/* ============================================================================
+ * 降级：用户系统开了"减少动态效果" → 所有循环动画停掉，
+ * 只保留静态形状差异（聆听=实线弧 / 思考=虚线 / 说话=双环 / 打断=断弧）。
+ * 形状差异本身就是无障碍信息，不依赖运动。
+ * ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-instant: 1ms;

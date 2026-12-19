@@ -1,0 +1,105 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "NeuroV3.moc3",
+    "Textures": [
+      "texture_00.png"
+    ],
+    "DisplayInfo": "NeuroV3.cdi3.json",
+    "Physics": "NeuroV3.physics3.json",
+    "Motions": {
+      "Idle": [
+        {
+          "File": "idle.motion3.json",
+          "FadeInTime": 0.5,
+          "FadeOutTime": 0.5
+        }
+      ],
+      "TapBody": [
+        {
+          "File": "tap.motion3.json",
+          "FadeInTime": 0.2,
+          "FadeOutTime": 0.3
+        },
+        {
+          "File": "tap2.motion3.json",
+          "FadeInTime": 0.2,
+          "FadeOutTime": 0.3
+        }
+      ],
+      "Cheer": [
+        {
+          "File": "cheer.motion3.json",
+          "FadeInTime": 0.3,
+          "FadeOutTime": 0.4
+        },
+        {
+          "File": "cheer2.motion3.json",
+          "FadeInTime": 0.3,
+          "FadeOutTime": 0.4
+        }
+      ],
+      "Think": [
+        {
+          "File": "think.motion3.json",
+          "FadeInTime": 0.4,
+          "FadeOutTime": 0.5
+        }
+      ],
+      "Gentle": [
+        {
+          "File": "gentle.motion3.json",
+          "FadeInTime": 0.6,
+          "FadeOutTime": 0.6
+        },
+        {
+          "File": "gentle2.motion3.json",
+          "FadeInTime": 0.6,
+          "FadeOutTime": 0.6
+        }
+      ],
+      "Sad": [
+        {
+          "File": "sad.motion3.json",
+          "FadeInTime": 0.5,
+          "FadeOutTime": 0.5
+        }
+      ],
+      "Angry": [
+        {
+          "File": "angry.motion3.json",
+          "FadeInTime": 0.25,
+          "FadeOutTime": 0.35
+        },
+        {
+          "File": "angry2.motion3.json",
+          "FadeInTime": 0.25,
+          "FadeOutTime": 0.35
+        }
+      ]
+    }
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    }
+  ],
+  "HitAreas": [
+    {
+      "Id": "Body",
+      "Name": "Body"
+    }
+  ]
+}

@@ -1,3 +1,20 @@
+"""persist.py -- the brain's life on disk.
+
+Two ideas matter here:
+
+1. BIT-EXACT body: voltages, last-spike stamps, RNG state and step count go to
+   state/life.npz. Restoring them means "the same individual", not "a similar
+   one" (that is why the RNG state is stored: otherwise the noise stream jumps).
+
+2. OFFLINE TIME: while the bridge is down, real seconds still pass. We do NOT
+   re-simulate them (166k neurons * hours is absurd). Instead the slow scalars
+   (sleep pressure, time of day, "how long since anyone talked to her") are
+   advanced analytically, then the network is woken with a small noise kick.
+
+Layout under flybridge/state/
+    life.npz        brain + slow scalars (this file)
+    intero/tail.json  last 30 min of interoception (written by the server)
+"""
 from __future__ import annotations
 
 import json
@@ -6,10 +23,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .paths import STATE
+from .paths import STATE  # noqa: E402  （受 NEURO_STATE_DIR 管辖，测试可隔离）
 
-WAKE_KICK = 0.02
-SLEEP_TAU_H = 6.0
+WAKE_KICK = 0.02          # voltage noise added after a long offline gap
+SLEEP_TAU_H = 6.0         # sleep pressure builds with ~6 h time constant
 
 
 def _p(path: str) -> Path:
@@ -32,12 +49,12 @@ def save(brain, scalars: dict, path: str = "life.npz") -> str:
         payload["last_spike"] = np.asarray(brain.last_spike, dtype=np.int32)
     tmp = p.with_suffix(".tmp.npz")
     np.savez_compressed(tmp, **payload)
-    tmp.replace(p)
+    tmp.replace(p)                       # atomic
     return str(p)
 
 
 def load(brain, path: str = "life.npz", kick: bool = True) -> dict | None:
-
+    """Restore into `brain`. Returns {"scalars": {...}, "offline_s": float} or None."""
     p = _p(path)
     if not p.exists():
         return None
@@ -69,13 +86,15 @@ def load(brain, path: str = "life.npz", kick: bool = True) -> dict | None:
 
 
 def advance_offline(scalars: dict, offline_s: float) -> dict:
-
+    """Analytic advance of the slow variables over the offline gap."""
     s = dict(scalars or {})
     hours = offline_s / 3600.0
     sp = float(s.get("sleep_pressure", 0.0))
+    # build up toward 1 with a 6 h time constant, and let it recover while away
     sp = 1.0 - (1.0 - sp) * np.exp(-hours / SLEEP_TAU_H)
     s["sleep_pressure"] = float(min(1.0, max(0.0, sp)))
     s["hours_offline"] = round(hours, 3)
     if offline_s > 60:
+        # long absence reads as "nobody talked to her": satiety of company drops
         s["company_satiety"] = float(max(0.0, float(s.get("company_satiety", 0.5)) - min(0.5, hours * 0.05)))
     return s

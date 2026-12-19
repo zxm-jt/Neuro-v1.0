@@ -1,4 +1,24 @@
 # -*- coding: utf-8 -*-
+"""memory_layers.py —— 记忆四层 + 来源/置信度（8 层架构 · 第 4 层，2026-11-21）
+
+【用户要求】记忆分层：工作记忆、情景记忆、语义记忆、程序记忆；
+带时间、来源、置信度、遗忘/巩固。
+
+【与现有 memory_system.py 的关系 —— 不重写，做增强】
+  · 工作记忆  = cognition._WM（进程内、易失）—— 已存在，这里只做投影
+  · 情景记忆  = memory/memories.json（48 条片段）—— 已存在，这里给片段补元数据
+  · 语义记忆  = memory/resident.json 的 facts + 片段中 layer=semantic 的 —— 增强
+  · 程序记忆  = memory/procedural.json（本模块新建）—— "怎么做"的习惯/技能/规则
+
+【惰性迁移】不主动重写 2MB 的 memories.json：读片段时若缺 layer/source/confidence，
+  view 层补默认（episodic/user/0.6），只在真正 add 新片段时才把字段写进去。
+  这样零风险、无性能冲击。
+
+【置信度】0~1：
+  · 初始随来源不同（user 直接陈述 0.7 / vision 观察 0.5 / self 推断 0.45）
+  · 每次命中 +0.05（回忆起并被用上 → 更可信）
+  · 长时间未命中缓慢衰减（遗忘），但低于 0.2 不删除、只降权（删除仍由 memory_system.forget 管）
+"""
 from __future__ import annotations
 
 import datetime
@@ -17,11 +37,14 @@ _LOCK = threading.RLock()
 LAYERS = ("working", "episodic", "semantic", "procedural")
 SOURCES = ("user", "vision", "self", "tool", "system")
 
+# 来源 → 初始置信度
 _SOURCE_CONF = {"user": 0.70, "vision": 0.50, "self": 0.45, "tool": 0.55, "system": 0.60}
 
+# 语义层关键词（事实/偏好/稳定属性）——命中则判为 semantic
 _SEMANTIC_RE = re.compile(
     r"(?:喜欢|不喜欢|讨厌|偏好|习惯|是|叫|名字|生日|来自|住|工作|职业|is|are|like|love|"
     r"hate|prefer|name|born|live|work|always|never|usually)", re.I)
+# 程序层关键词（怎么做/规则/步骤）——命中则判为 procedural
 _PROCEDURAL_RE = re.compile(
     r"(?:如何|怎么|步骤|方法|规则|流程|记得要|每次.{0,8}都|先.{0,12}再|每当|只要.{0,8}就|"
     r"how to|steps|rule|procedure|always.*when|whenever)", re.I)
@@ -32,7 +55,7 @@ def _now() -> str:
 
 
 def classify_layer(text: str, tags: list | None = None, source: str = "user") -> str:
-
+    """按内容与标签判断片段属于哪一层（working 不落盘，这里只返回后三层之一）。"""
     t = (text or "")
     tg = " ".join(str(x) for x in (tags or []))
     if _PROCEDURAL_RE.search(t) or "proc:" in tg or "habit:" in tg:
@@ -43,7 +66,7 @@ def classify_layer(text: str, tags: list | None = None, source: str = "user") ->
 
 
 def decorate_fragment(frag: dict) -> dict:
-
+    """给一个片段补分层元数据（就地，惰性）。旧片段缺字段 → 推断 + 默认。"""
     if not isinstance(frag, dict):
         return frag
     text = str(frag.get("text") or "")
@@ -51,10 +74,12 @@ def decorate_fragment(frag: dict) -> dict:
     if not frag.get("layer"):
         frag["layer"] = classify_layer(text, tags)
     if not frag.get("source"):
+        # 带 vision: 标签的来自视觉，其余默认 user（历史对话）
         frag["source"] = "vision" if any(str(x).startswith("vision") for x in tags) else "user"
     if frag.get("confidence") is None:
         s = frag["source"] if frag["source"] in _SOURCE_CONF else "user"
         base = _SOURCE_CONF[s]
+        # 命中次数多 → 置信度高（被反复想起 = 更可信）
         hits = int(frag.get("hits", 0) or 0)
         frag["confidence"] = round(min(0.98, base + 0.02 * hits), 3)
     if not frag.get("created_at"):
@@ -63,7 +88,7 @@ def decorate_fragment(frag: dict) -> dict:
 
 
 def load_layered_fragments() -> list[dict]:
-
+    """读情景片段并补元数据（不写回，惰性）。"""
     try:
         import memory_system as ms
         frags = ms.load_memories()
@@ -91,7 +116,7 @@ def by_layer(layer: str) -> list[dict]:
 
 
 def reinforce(text: str, delta: float = 0.05) -> bool:
-
+    """片段被成功回忆/用上 → 置信度上升（写回 memories.json）。"""
     try:
         import memory_system as ms
         frags = ms.load_memories()
@@ -109,6 +134,7 @@ def reinforce(text: str, delta: float = 0.05) -> bool:
         return False
 
 
+# ============ 程序记忆（procedural.json） ============
 def _proc_path() -> Path:
     return MEM_DIR / PROCEDURAL_FILE
 
@@ -141,7 +167,7 @@ def list_procedural() -> list[dict]:
 
 def add_procedural(rule: str, *, trigger: str = "", action: str = "",
                    confidence: float = 0.6, source: str = "self") -> bool:
-
+    """新增一条程序记忆（习惯/技能/规则）。相同 rule 存在则强化置信度。"""
     rule = (rule or "").strip()
     if not rule:
         return False
@@ -163,7 +189,7 @@ def add_procedural(rule: str, *, trigger: str = "", action: str = "",
 
 
 def decay_procedural(factor: float = 0.98):
-
+    """离线巩固时调用：未被强化的习惯置信度缓慢衰减（遗忘）。"""
     with _LOCK:
         d = _load_proc()
         for it in d["items"]:

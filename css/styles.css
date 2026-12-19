@@ -5,7 +5,10 @@ body {
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
-
+    /* 【2026-11-29】显式声明光标：桌宠是"全屏透明 + 动态开关鼠标穿透"的窗口，
+       由 Windows 和 Chromium 两方各自决定光标。不声明时，穿透一开一关
+       两边会各自重设一次箭头形状，视觉上就是"移动时一直闪"。
+       写死 default 让两边说同一句话，切换时不再有可见变化。 */
     cursor: default;
 }
 
@@ -14,36 +17,61 @@ body {
     top: 0;
     left: 0;
     cursor: default;
-
+    /* 画布实际像素已按 dpr 放大，这里用视口尺寸显示，避免二次缩放导致模糊 */
     width: 100vw;
     height: 100vh;
 }
 
 #subtitle-container {
     position: fixed;
-
+    /* 字幕固定在右下角区域，区域内水平居中（用户要求"右下角那一块区域居中"）。 */
     right: 24px;
-
+    /* 【贴屏幕底边】bottom:0 = 物理屏幕最下沿，一行字都不留空隙。 */
     bottom: 0;
     left: auto;
     transform: none;
-
+    /* 固定宽度区域（不用 fit-content）：逐字揭示时 fit-content 会让盒子每字变宽、
+       整行不断重新折行 → 视觉上"一直闪烁"。固定宽度后盒子几何不变，只有新字出现。 */
     width: 44vw;
     max-width: 44vw;
     min-width: 0;
 
+    /* ==========================================================
+       【本轮按用户原话重做：字幕【底部贴屏幕边缘】、【一行行往上长】】
+
+       用户原话："字幕的上面可以无限向上叠加，是一行一行往上长，
+                 最底下的字母还是贴着屏幕边缘底部边缘"
+
+       【实现】flex 纵向 + justify-content:flex-end：
+         · 容器高度由内容决定（不设 top，高度自然往上长）
+         · 内容整体贴住底边，行数越多就往上堆
+         · 最后一行始终紧贴屏幕最下沿，不留空隙
+         · max-height 92vh 只是兜底（极长句才触发滚动）
+
+       【我上一轮错在哪】
+       设了 `top: 8vh`，文字从 8vh 处往下排 —— 结果字幕【顶端】
+       离屏幕顶 8vh、底边也是空的，跟"贴底边往上长"正好相反。
+       方向搞反了。
+
+       【为什么不用 "容器占满屏幕 + scrollTop=scrollHeight" 方案】
+       那样【盒子本身】会铺满整个屏幕，透明区域会挡住人物的鼠标事件
+       （穿透判定会失效）—— 必须额外关掉 pointer-events 才干净。
+       flex 贴底不改变盒子高度，鼠标穿透行为与之前完全一致，不用动。
+       ========================================================== */
     max-height: 92vh;
     overflow-y: auto;
     overflow-x: visible;
-    padding: 0 10px 2px;
+    padding: 0 10px 2px;      /* 下内边距只留 2px，让最后一行字形不被裁 */
     border-radius: 10px;
     border: none;
     box-shadow: none;
     background: transparent;
     backdrop-filter: none;
     z-index: 1000;
-
-    display: none;
+    /* 【底部对齐的三个条件，缺一不可】
+       display:flex + flex-direction:column + justify-content:flex-end
+       —— 内容才会"贴住底边、往上堆"，而不是"从顶边往下排"。 */
+    display: none;             /* 平时隐藏；JS 里改成 'flex' 才显示 */
     flex-direction: column;
     justify-content: flex-end;
     align-items: stretch;
@@ -56,12 +84,24 @@ body {
     -ms-overflow-style: none;
 }
 
+/* 隐藏 Chromium 滚动条（长文本时右侧出现的"条框"）——只隐藏滑块，内容仍可滚动 */
 #subtitle-container::-webkit-scrollbar {
     display: none;
     width: 0;
     height: 0;
 }
 
+/* ============================================================
+   字幕字体
+   ------------------------------------------------------------
+   原计划用 First Coffee（Neuro-sama 直播同款），但它的三个下载源
+   （dafont.com / fonts2u.com / fontmeme.com）从本机和沙箱都返回
+   403 / 404，无法内置。已改用 fontsource(jsdelivr CDN) 上同风格
+   的手写体，全部下载到本地 fonts/ 目录 —— 不依赖网络，改完即生效。
+   换风格：把下面 font-family 第一个名字换成任一备选即可。
+   ============================================================ */
+
+/* 默认：Shantell Sans 700 —— 圆润手写体，最接近 First Coffee 的气质 */
 @font-face {
     font-family: 'NeuroSub';
     src: url('../fonts/shantell-sans-700.woff2') format('woff2');
@@ -77,6 +117,7 @@ body {
     font-display: swap;
 }
 
+/* 备选 1：Sniglet —— 圆滚滚的卡通粗体，Neuro-sama 标题那种可爱感 */
 @font-face {
     font-family: 'NeuroSubSniglet';
     src: url('../fonts/sniglet-800.woff2') format('woff2');
@@ -84,7 +125,7 @@ body {
     font-style: normal;
     font-display: block;
 }
-
+/* 备选 2：Chicle —— 儿童蜡笔手写感 */
 @font-face {
     font-family: 'NeuroSubChicle';
     src: url('../fonts/chicle-400.woff2') format('woff2');
@@ -92,7 +133,7 @@ body {
     font-style: normal;
     font-display: block;
 }
-
+/* 备选 3：Chewy —— 粗马克笔手写感 */
 @font-face {
     font-family: 'NeuroSubChewy';
     src: url('../fonts/chewy-400.woff2') format('woff2');
@@ -100,7 +141,7 @@ body {
     font-style: normal;
     font-display: block;
 }
-
+/* 备选 4：Baloo 2 —— 圆润几何体，干净不幼稚 */
 @font-face {
     font-family: 'NeuroSubBaloo';
     src: url('../fonts/baloo-2-700.woff2') format('woff2');
@@ -109,6 +150,24 @@ body {
     font-display: block;
 }
 
+/* ============================================================
+   中文字体 —— 修「中文显示乱码」
+   ------------------------------------------------------------
+   【踩过的坑 —— 为什么之前是乱码/豆腐块】
+   上面 6 个手写体全是纯拉丁字体，字形数只有 213~231 个
+   （实测：shantell-sans-700 只有 227 个字形），
+   一个汉字都没有。中文命中不了任何字形 → 渲染成豆腐块□□□。
+
+   【怎么修的 —— 不下载，直接用系统的华文幼圆做子集】
+   从 C:/Windows/Fonts/SIMYOU.TTF（21982 个字形，中文全覆盖）
+   子集化成 1238 个字形（1127 汉字 + ASCII + 标点），
+   6.5MB → 280.5KB，内置在 fonts/neuro-cjk-subset.woff2。
+   字符集不是写死的，是从项目里所有出现过的汉字自动收集的，
+   由 tests/build_cjk_font.py 生成。改文案后重跑那个脚本即可。
+
+   放在 NeuroSub【之后】：拉丁字形仍优先用手写体（保住原来的风格），
+   只有手写体缺的中文字才落到这个 CJK 字体上。
+   ============================================================ */
 @font-face {
     font-family: 'NeuroSubCJK';
     src: url('../fonts/neuro-cjk-subset.woff2') format('woff2');
@@ -124,6 +183,7 @@ body {
     font-display: swap;
 }
 
+/* ===== 【字幕分页】页码指示器 ===== */
 #subtitle-page {
     display: none;
     align-items: center;
@@ -138,6 +198,9 @@ body {
 #subtitle-page-num { font-variant-numeric: tabular-nums; }
 #subtitle-page-dots { word-spacing: 4px; }
 
+/* 字幕框最大高度：即使分页失效，也不会长到盖住人物的脸
+   【2026-11-01】30vh → 62vh：每页放宽到 7 行后，容器要装得下 7 行
+   （7 × 18px × 行距 ≈ 190px；1080p 屏 62vh ≈ 670px，余量充足） */
 #subtitle-container {
     max-height: 62vh;
     overflow: hidden;
@@ -147,16 +210,23 @@ body {
     color: #ffffff;
     font-size: 18px;
     margin: 0;
-
+    /* 恢复手写体（用户要求"字体怎么改了，还改回去"）。之前误判"不连贯"是字体造成，
+       实际是英文按词整块蹦的揭示节奏问题，已修复 —— 手写体与逐字揭示不冲突。
+       字体栈：手写体（拉丁）→ 内置中文子集（汉字）→ 系统幼圆 → 微软雅黑兜底。
+       【为什么要加 NeuroSubCJK】原来只写了 'SIMYOU'/'幼圆' 系统字体名，
+       但项目跑在 Electron 里、系统字体名不一定能被认到；而手写体又没汉字
+       → 中文变豆腐块。现在把字体直接内置成文件，不依赖系统装了没装。
+       换风格：把 'NeuroSubSniglet' / 'NeuroSubChicle' /
+       'NeuroSubChewy' / 'NeuroSubBaloo' 中任一个挪到第 1 位即可。 */
     font-family: 'NeuroSub', 'NeuroSubCJK', 'SIMYOU', '幼圆',
                  'Microsoft YaHei', '微软雅黑', sans-serif;
-
+    /* 行距：紧凑（用户要求行间距小） */
     line-height: 1.05;
-
+    /* 手写体是等宽设计，不收紧会一字一顿；-0.02em 让字母稍微靠拢 */
     letter-spacing: -0.02em;
     word-spacing: -0.03em;
     font-weight: 700;
-
+    /* 粉色描边勾字形轮廓（可爱感），黑色外发光保证浅色背景上也看得清 */
     -webkit-text-stroke: 0.6px #ff5fa2;
     paint-order: stroke fill;
     text-shadow:
@@ -168,6 +238,10 @@ body {
            0 0 15px rgba(0,0,0,0.55);
 }
 
+/* ===== 文本输入栏（Ctrl+T 显隐）=====
+   文本通道优先级高于语音：输入框有焦点或非空时，前端会挂起语音识别，
+   所以你打字时的鼠标点击声不会被当成说话，也不会打断她说话。
+   默认隐藏（Ctrl+T 或点右下角唤出），不干扰平时只看桌宠的使用。 */
 #text-input-bar {
     position: fixed;
     right: 24px;
@@ -197,7 +271,7 @@ body {
     font-size: 15px;
     font-family: 'Microsoft YaHei', '微软雅黑', sans-serif;
     line-height: 1.4;
-
+    /* 画布上user-select:none 会导致无法选中/编辑，这里显式恢复 */
     user-select: text;
     -webkit-user-select: text;
 }
@@ -221,12 +295,21 @@ body {
     background: #ff7ab4;
 }
 
+
+/* ============================================================================
+   状态可视化（W7）—— 贴角色胸口的生命体征环，非独立面板
+   设计稿：design-system/MASTER.md §4
+   原则：描边环 + 暗衬（不用毛玻璃/渐变/发光）；状态互斥；GPU 合成动画
+   ========================================================================== */
+
 .sr-only {
     position: absolute; width: 1px; height: 1px;
     padding: 0; margin: -1px; overflow: hidden;
     clip: rect(0,0,0,0); white-space: nowrap; border: 0;
 }
 
+/* 状态环：贴在角色胸口下方，不拦截鼠标 */
+/* 状态胶囊：字幕上方 8px，非 idle/speaking 时出现 */
 #state-chip {
     position: fixed;
     right: 24px;
@@ -259,6 +342,7 @@ body[data-state="interrupted"] #state-chip {
     background: var(--state-current);
 }
 
+/* 屏幕感知角括号：屏幕四角描边（仅 vision 态） */
 .vision-bracket {
     position: fixed;
     width: 28px; height: 28px;

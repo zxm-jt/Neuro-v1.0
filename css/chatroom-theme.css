@@ -1,0 +1,504 @@
+/* ============================================================================
+   chatroom-theme.css —— 聊天房主题系统（2026-12-18）
+   · 默认（无 data-theme / data-theme="dark"）：恢复最初暗黑墨绿主题，原有规则在
+     chatroom.html 内联 <style> 里，这里只补充「主题按钮 + 中央数据面板」样式。
+   · data-theme="sakura"：全新少女风主题（粉云壁纸 + 手写圆体 + 深棕描边聊天框
+     + 右侧立绘 + 可爱贴纸按钮；隐藏数据面板，只留聊天与少量状态）。
+   主题切换：金黄色星星按钮 #themebtn（由 chatroom.html 的 __setTheme 驱动）。
+   ============================================================================ */
+
+/* ---------- 少女主题本地字体（离线 woff2） ---------- */
+@font-face { font-family: "Neuro Soft"; src: url("../fonts/shantell-sans-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Neuro Soft"; src: url("../fonts/shantell-sans-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Neuro Chewy"; src: url("../fonts/chewy-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Neuro Baloo"; src: url("../fonts/baloo-2-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Neuro Sniglet"; src: url("../fonts/sniglet-800.woff2") format("woff2"); font-weight: 800; font-display: swap; }
+@font-face { font-family: "Neuro CJK"; src: url("../fonts/neuro-cjk-subset.woff2") format("woff2"); font-display: swap; }
+
+/* ============================================================================
+   一、暗黑主题：主题按钮 + 中央「数据甲板」(DECK)
+   ============================================================================ */
+
+/* 主题切换按钮（暗黑态：钢蓝发光胶囊 + 星芒） */
+.themebtn {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 10px/1.4 "Bahnschrift", "Noto Sans SC", "Microsoft YaHei", Consolas, sans-serif;
+  letter-spacing: 1.6px; color: #9fb0e0;
+  background: linear-gradient(135deg, rgba(34, 44, 78, .88), rgba(15, 21, 36, .9));
+  border: 1px solid rgba(106, 127, 192, .55);
+  border-radius: 999px; padding: 4px 13px 4px 9px;
+  cursor: pointer; position: relative;
+  box-shadow: 0 0 14px rgba(63, 83, 142, .35), inset 0 0 10px rgba(63, 83, 142, .22);
+  transition: color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+.themebtn .tb-ic {
+  font-size: 11px; line-height: 1; color: #dbe6ff;
+  text-shadow: 0 0 8px rgba(150, 178, 255, .95), 0 0 16px rgba(110, 140, 230, .6);
+  animation: tb-twinkle 3.2s ease-in-out infinite alternate;
+}
+.themebtn:hover {
+  color: #e6edff; border-color: #9db4f0; transform: translateY(-1px);
+  box-shadow: 0 0 18px rgba(120, 146, 220, .6), inset 0 0 12px rgba(90, 112, 190, .38);
+}
+.themebtn:active { transform: translateY(1px); }
+@keyframes tb-twinkle {
+  0% { opacity: .65; transform: scale(.92) rotate(0deg); }
+  100% { opacity: 1; transform: scale(1.12) rotate(18deg); }
+}
+
+/* 中央数据甲板：后台运行日志 / 上下文记忆 / 运行数据 */
+.panel.term { display: flex; flex-direction: column; }
+.deck {
+  flex: 0 0 44%; min-height: 0; display: grid;
+  grid-template-columns: 1.18fr 1.02fr 1fr;
+  gap: 1px; background: rgba(67, 81, 81, .2);
+  border-bottom: 1px solid rgba(67, 81, 81, .22);
+}
+.dcard { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: rgba(7, 11, 11, .34); }
+.dchead {
+  flex: none; display: flex; align-items: baseline; gap: 8px; padding: 5px 12px 2px;
+  font-size: 9px; letter-spacing: 2px; color: #5f7598; text-transform: uppercase; white-space: nowrap;
+}
+.dchead .dcttl { flex: none; }
+.dchead .dcsub {
+  margin-left: auto; color: #4c6098; letter-spacing: .6px; text-transform: none;
+  font: 9px/1.4 Consolas, "Microsoft YaHei", monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%;
+}
+.dcbody {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 2px 12px 8px;
+  font: 10.5px/1.58 Consolas, "Cascadia Mono", "Microsoft YaHei", monospace;
+  color: #8e9ea0; white-space: pre-wrap; word-break: break-word;
+  scrollbar-width: thin; scrollbar-color: #2a3a3a #0d1212; overscroll-behavior: contain;
+}
+/* 日志：每行一条，带淡淡时间色 */
+#dlog { white-space: pre; word-break: break-all; }
+#dlog .dl-line { display: block; padding: 0 0 1px; }
+#dlog .dl-dim { color: #4d5d68; }
+#dlog .dl-info { color: #8a9c9e; }
+#dlog .dl-warn { color: #c2a45c; }
+#dlog .dl-err { color: #c88282; }
+#dlog .dl-ok { color: #6faa86; }
+#dlog .dl-tag { color: #5c74a8; }
+#dlog .dl-empty, #dmem .dm-empty { color: #45555c; font-style: italic; }
+/* 记忆 */
+#dmem .dm-sec { margin-bottom: 6px; }
+#dmem .dm-lbl {
+  display: block; color: #5c74a8; letter-spacing: 1.4px; font-size: 9px;
+  padding-bottom: 1px; border-bottom: 1px dashed rgba(67, 81, 81, .35); margin-bottom: 2px;
+}
+#dmem .dm-txt { color: #93a5b6; font-family: Consolas, "Microsoft YaHei", monospace; }
+#dmem .dm-turn { padding: 1px 0; color: #8497a8; }
+#dmem .dm-turn b { color: #7d94bc; font-weight: 600; }
+#dmem .dm-more { color: #4c6098; }
+/* 运行数据 */
+#dstat { display: flex; flex-direction: column; gap: 3px; font-family: "Bahnschrift", "Noto Sans SC", Consolas, sans-serif; white-space: normal; }
+.statrow { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.statrow .st-k {
+  flex: none; width: 58px; padding-top: 1px; color: #4f6488; font-size: 9px; letter-spacing: 1.2px; text-transform: uppercase;
+}
+.statrow .st-v {
+  flex: 1; min-width: 0; color: #a8b8cc; font: 10.5px/1.5 Consolas, "Microsoft YaHei", monospace;
+  white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+}
+.statrow .st-v .ok { color: #74b08f; }
+.statrow .st-v .off { color: #b07878; }
+.statrow .st-v .hi { color: #9db4f0; }
+.statrow .st-v .dim { color: #4f6488; }
+
+/* ============================================================================
+   二、少女主题（data-theme="sakura"）—— 粉云 / 手写 / 深棕描边
+   ============================================================================ */
+
+/* 装饰层默认隐藏（暗黑主题完全不渲染视觉） */
+.sakura-deco { display: none; }
+
+html[data-theme="sakura"] body {
+  background-color: #f5a6c4;
+  background-image:
+    radial-gradient(circle at 10% 22%, rgba(255, 255, 255, .32) 0 2.5px, transparent 3.2px),
+    radial-gradient(circle at 26% 8%, rgba(255, 255, 255, .28) 0 2px, transparent 2.8px),
+    radial-gradient(circle at 64% 14%, rgba(255, 255, 255, .26) 0 2.2px, transparent 3px),
+    radial-gradient(circle at 88% 34%, rgba(255, 255, 255, .28) 0 2.4px, transparent 3.2px),
+    radial-gradient(circle at 74% 62%, rgba(255, 255, 255, .22) 0 2px, transparent 2.8px),
+    radial-gradient(circle at 36% 82%, rgba(255, 255, 255, .24) 0 2.4px, transparent 3.2px),
+    radial-gradient(46% 40% at 86% 10%, #fbcfe1 0 58%, rgba(251, 207, 225, 0) 61%),
+    radial-gradient(40% 34% at 4% 74%, #f9c2d9 0 58%, rgba(249, 194, 217, 0) 61%),
+    radial-gradient(52% 36% at 52% 104%, #fde3ee 0 60%, rgba(253, 227, 238, 0) 63%),
+    linear-gradient(158deg, #f8b6cf 0%, #f29dbf 46%, #ec8fb6 100%);
+  color: #5b3a4a;
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", "Microsoft YaHei", sans-serif;
+  font-size: 13px; line-height: 1.7;
+  letter-spacing: .2px;
+}
+html[data-theme="sakura"] body::before { display: none; }   /* 关掉暗黑星点 */
+html[data-theme="sakura"] body::after { display: none; }    /* 关掉暗黑靛蓝顶线 */
+
+/* 背景图（换壁纸后）：完整铺开做壁纸 */
+html[data-theme="sakura"] #bgimg {
+  opacity: 1; background-size: cover; background-position: center;
+  filter: saturate(1.02) brightness(1.02); z-index: 0;
+}
+
+/* ---------- 装饰层：云朵 / 星星 / 波浪 / 立绘 / Live 徽章 / 手写批注 ---------- */
+html[data-theme="sakura"] .sakura-deco {
+  display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden;
+}
+html[data-theme="sakura"] .sk-blob {
+  position: absolute; border-radius: 48% 52% 58% 42% / 54% 46% 54% 46%;
+  background: radial-gradient(circle at 34% 30%, #ffe1ec 0%, #fbc6db 58%, #f7b1ce 100%);
+  box-shadow: 0 0 0 8px rgba(255, 255, 255, .16), 0 18px 44px rgba(196, 92, 138, .16);
+  opacity: .9;
+}
+html[data-theme="sakura"] .sk-b1 { width: 46vw; height: 46vw; right: -12vw; top: -18vw; }
+html[data-theme="sakura"] .sk-b2 { width: 34vw; height: 34vw; left: -10vw; bottom: -12vw; opacity: .78; }
+html[data-theme="sakura"] .sk-b3 { width: 22vw; height: 22vw; left: 30vw; top: -11vw; opacity: .62; background: radial-gradient(circle at 34% 30%, #ffe6f0 0%, #fbd0e2 70%); }
+html[data-theme="sakura"] .sk-b4 { width: 26vw; height: 26vw; right: 14vw; bottom: -13vw; opacity: .6; background: radial-gradient(circle at 34% 30%, #ffe9f2 0%, #fcd5e5 70%); }
+html[data-theme="sakura"] .sk-dots {
+  position: absolute; inset: 0; opacity: .42;
+  background-image: radial-gradient(rgba(255, 255, 255, .55) 1.8px, transparent 2.4px);
+  background-size: 36px 36px;
+  -webkit-mask-image: linear-gradient(160deg, rgba(0, 0, 0, .9), rgba(0, 0, 0, .15) 46%, rgba(0, 0, 0, .7));
+  mask-image: linear-gradient(160deg, rgba(0, 0, 0, .9), rgba(0, 0, 0, .15) 46%, rgba(0, 0, 0, .7));
+}
+html[data-theme="sakura"] .sk-sp {
+  position: absolute; font-family: "Neuro Soft", "Segoe UI Symbol", sans-serif;
+  color: #fff; text-shadow: 0 0 10px rgba(255, 255, 255, .85), 0 0 22px rgba(255, 190, 220, .9);
+  animation: sk-twinkle 2.9s ease-in-out infinite alternate;
+}
+html[data-theme="sakura"] .sk-s1 { left: 30vw; top: 10vh; font-size: 26px; color: #fff3b0; animation-delay: .1s; }
+html[data-theme="sakura"] .sk-s2 { left: 47vw; top: 5vh; font-size: 15px; animation-delay: .7s; }
+html[data-theme="sakura"] .sk-s3 { left: 38vw; bottom: 12vh; font-size: 20px; color: #fff9d2; animation-delay: 1.3s; }
+html[data-theme="sakura"] .sk-s4 { left: 41vw; top: 32vh; font-size: 13px; animation-delay: .4s; }
+html[data-theme="sakura"] .sk-s5 { right: 4vw; top: 12vh; font-size: 18px; animation-delay: .9s; }
+html[data-theme="sakura"] .sk-s6 { left: 2.4vw; bottom: 22vh; font-size: 16px; color: #fff6c8; animation-delay: 1.7s; }
+@keyframes sk-twinkle {
+  0% { opacity: .35; transform: scale(.82) rotate(-8deg); }
+  100% { opacity: 1; transform: scale(1.14) rotate(10deg); }
+}
+/* 波浪白纸边（底部） */
+html[data-theme="sakura"] .sk-wave {
+  position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 19vh; display: block;
+}
+/* 右侧立绘（卡通版，透明底 PNG）：独立 fixed 层，z-index 3 压在背景/装饰层(1)之上
+   —— 不参与任何背景混色（之前 multiply 会被粉底染红），颜色保持原样；
+   又低于聊天框(14)/顶栏/按钮(30)，不挡任何交互。 */
+.sakura-girl { display: none; }
+html[data-theme="sakura"] .sakura-girl {
+  display: block; position: fixed; right: 3.5vw; bottom: -1.5vh; height: 86vh; aspect-ratio: 2 / 3;
+  z-index: 3; pointer-events: none;
+  background: url("../assets/sakura-girl-cartoon.png") center bottom / contain no-repeat;
+  mix-blend-mode: normal;
+  animation: sk-float 6s ease-in-out infinite alternate;
+}
+@keyframes sk-float {
+  0% { transform: translateY(0) rotate(0deg); }
+  100% { transform: translateY(-7px) rotate(.5deg); }
+}
+/* 手写批注（参考图右上） */
+html[data-theme="sakura"] .sk-hand {
+  position: absolute; top: 16px; right: 26px;
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif; font-size: 15px;
+  color: #fffafc; letter-spacing: .3px; transform: rotate(-2deg);
+  text-shadow: 0 1px 2px rgba(170, 66, 108, .55), 0 0 12px rgba(255, 255, 255, .35);
+  white-space: nowrap;
+}
+/* Live 徽章（右下，深棕描边 + 白边） */
+html[data-theme="sakura"] .sk-live {
+  position: absolute; right: 26px; bottom: 22px;
+  font-family: "Neuro Soft", "Segoe UI Symbol", sans-serif; font-size: 15px; letter-spacing: 1px;
+  color: #fff6fa; background: #4a2f39;
+  border: 3px solid #fff6fb; border-radius: 15px;
+  padding: 5px 22px 5px 20px;
+  box-shadow: 0 0 0 2px #4a2f39, 0 6px 0 rgba(118, 52, 80, .32), 0 10px 22px rgba(120, 50, 86, .28);
+  transform: rotate(-2deg);
+}
+html[data-theme="sakura"] .sk-live span { color: #ffb3d0; }
+
+/* ---------- 顶栏 = 粉色泡泡字 Logo（参考图左上） ---------- */
+html[data-theme="sakura"] body header {
+  position: fixed; left: 3vw; top: 8px; z-index: 22;
+  display: block; padding: 0; margin: 0; background: transparent; border: none;
+  pointer-events: none;
+}
+html[data-theme="sakura"] body header .brand { display: block; gap: 0; }
+html[data-theme="sakura"] body header .brand h1 {
+  position: relative; display: inline-block;
+  font-family: "Neuro Chewy", "Neuro Baloo", "Neuro Soft", sans-serif; font-weight: 400;
+  font-size: clamp(46px, 5.6vw, 82px); line-height: .96; letter-spacing: 3px;
+  color: #ff78a8;
+  -webkit-text-stroke: 7px #fffafc; paint-order: stroke fill;
+  text-shadow: 0 5px 0 #f5b8d2, 0 9px 0 rgba(150, 62, 100, .22), 0 14px 22px rgba(150, 55, 100, .28);
+  transform: rotate(-4deg); transform-origin: left center;
+  margin-left: 4px; padding: 4px 8px 6px;
+}
+html[data-theme="sakura"] body header .brand h1::after {
+  content: "✦"; position: absolute; right: -22px; top: -12px;
+  font-family: "Neuro Soft", sans-serif; font-size: 26px; color: #fff4a8;
+  -webkit-text-stroke: 0; text-shadow: 0 0 10px rgba(255, 240, 160, .9);
+  transform: rotate(12deg);
+}
+html[data-theme="sakura"] body header .brand .sub {
+  display: inline-block; margin: 2px 0 0 26px;
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif; font-size: 12px; font-weight: 400;
+  letter-spacing: 1.2px; text-transform: none; color: #fffafc;
+  text-shadow: 0 1px 2px rgba(170, 66, 108, .55);
+  transform: rotate(-2deg);
+}
+html[data-theme="sakura"] body header .clock { display: none; }
+
+/* ---------- 状态条 = 顶部中央深棕小药丸（参考图黑条 + 彩色数值块） ---------- */
+html[data-theme="sakura"] .statusbar {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 26; display: flex; align-items: center; gap: 5px;
+  max-width: 44vw; overflow: hidden; white-space: nowrap;
+  padding: 5px 10px; margin: 0;
+  background: rgba(55, 34, 42, .93);
+  border: 2px solid rgba(255, 247, 251, .95); border-radius: 15px;
+  box-shadow: 0 3px 0 rgba(120, 50, 80, .35), 0 8px 18px rgba(130, 55, 90, .28);
+  font-family: "Neuro Soft", "Neuro CJK", monospace; font-size: 10px; letter-spacing: .3px;
+  border-top: 2px solid rgba(255, 247, 251, .95); border-bottom: 2px solid rgba(255, 247, 251, .95);
+}
+html[data-theme="sakura"] .statusbar .tag { color: #ffd7e6; font-size: 8.5px; letter-spacing: 1px; }
+html[data-theme="sakura"] .statusbar .val {
+  color: #fff; font-family: "Neuro Soft", Consolas, monospace; font-size: 10px;
+  padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, .14);
+}
+html[data-theme="sakura"] .statusbar #s1 { background: #62c9a5; color: #123a2c; }
+html[data-theme="sakura"] .statusbar #s2 { background: #f58bb4; color: #4d1a30; }
+html[data-theme="sakura"] .statusbar #s3 { background: #f2c14e; color: #4a3238; }
+html[data-theme="sakura"] .statusbar #s4 { background: #8abdf2; color: #16324e; }
+html[data-theme="sakura"] .statusbar .dot { width: 7px; height: 7px; border-radius: 3px; background: rgba(255, 255, 255, .3); }
+html[data-theme="sakura"] .statusbar .dot.on { background: #9ff0c8; box-shadow: 0 0 8px rgba(160, 245, 205, .8); }
+html[data-theme="sakura"] .statusbar .dot.off { background: #a97686; }
+html[data-theme="sakura"] .statusbar .sep { width: 1px; height: 11px; background: rgba(255, 255, 255, .22); }
+
+/* ---------- 右上控制条：手绘贴纸按钮 ---------- */
+html[data-theme="sakura"] body .roombar {
+  position: fixed; top: 46px; right: 22px; left: auto; z-index: 30;
+  display: flex; justify-content: flex-end; align-items: flex-start;
+  padding: 0; margin: 0; background: transparent; border: none; gap: 0;
+}
+html[data-theme="sakura"] body .roombar .persona { display: none; }
+html[data-theme="sakura"] body .roombar .bgwrap {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
+  gap: 6px; max-width: min(380px, 46vw);
+}
+html[data-theme="sakura"] body .roombar .bgwrap button,
+html[data-theme="sakura"] body .roombar button.close {
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif !important;
+  font-size: 12px; font-weight: 400; letter-spacing: .4px; line-height: 1.35;
+  color: #8a4563; background: rgba(255, 247, 251, .95);
+  border: 2px solid #ffb6d0; border-radius: 999px;
+  padding: 4px 12px; cursor: pointer;
+  box-shadow: 0 3px 0 rgba(238, 148, 184, .72), 0 5px 12px rgba(170, 70, 115, .18);
+  transition: transform .15s ease, background .15s ease, box-shadow .15s ease, color .15s ease;
+}
+html[data-theme="sakura"] body .roombar .bgwrap button:hover,
+html[data-theme="sakura"] body .roombar .bgwrap button.close:hover {
+  background: #ffffff; color: #c2547f;
+  transform: translateY(-1px) rotate(-1.5deg);
+  box-shadow: 0 4px 0 rgba(238, 148, 184, .82), 0 8px 16px rgba(170, 70, 115, .24);
+}
+html[data-theme="sakura"] body .roombar .bgwrap button:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(238, 148, 184, .72); }
+html[data-theme="sakura"] body .roombar .bgwrap button.themebtn {
+  color: #fff; background: linear-gradient(135deg, #ff7ea9, #ff9ec4);
+  border-color: #fff7fb;
+  box-shadow: 0 3px 0 rgba(200, 92, 134, .65), 0 5px 14px rgba(190, 70, 120, .3);
+}
+html[data-theme="sakura"] body .roombar .bgwrap button.themebtn:hover { color: #fff; background: linear-gradient(135deg, #ff6f9f, #ff90bb); }
+html[data-theme="sakura"] body .roombar .bgwrap button.themebtn .tb-ic { color: #fff4a8; animation: none; text-shadow: 0 0 8px rgba(255, 240, 160, .9); }
+html[data-theme="sakura"] body .roombar .bgwrap button.close { color: #a34462; }
+html[data-theme="sakura"] body .roombar .bgwrap #bgclear { display: none; }   /* 少女态：只留「换壁纸」，恢复默认在暗黑态 */
+
+/* 隐藏界面按钮（少女态：右下角虚线圈贴纸；固定显示，包括隐藏模式） */
+html[data-theme="sakura"] #hide {
+  position: fixed; right: 22px; bottom: 74px; z-index: 40;
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif; font-size: 12px; letter-spacing: 1px;
+  color: #7a3d56; background: rgba(255, 248, 252, .95);
+  border: 2px dashed #ff9cc0; border-radius: 999px;
+  padding: 6px 16px; cursor: pointer;
+  box-shadow: 0 4px 0 rgba(240, 150, 185, .6), 0 6px 14px rgba(170, 70, 115, .22);
+  transform: rotate(-2deg);
+  transition: transform .16s ease, background .16s ease, color .16s ease;
+}
+html[data-theme="sakura"] #hide:hover {
+  background: #fff; color: #c2547f; transform: rotate(0deg) scale(1.05); border-color: #ff7fae;
+}
+html[data-theme="sakura"] #hide.on { background: #ffe3ee; color: #a34462; }
+
+/* ---------- 隐藏数据面板（少女风不显示那么多数据） ---------- */
+html[data-theme="sakura"] .stage { position: static; display: block; margin: 0; padding: 0; }
+html[data-theme="sakura"] .stage .slot-fs,
+html[data-theme="sakura"] .stage .panel.term,
+html[data-theme="sakura"] .deck { display: none !important; }
+html[data-theme="sakura"] .stage .slot-chat { /* 见下 */ }
+
+/* ---------- 聊天框：深棕半透明 + 白描边 + 圆角（参考图左栏） ---------- */
+html[data-theme="sakura"] body .slot-chat {
+  position: fixed; left: 3.2vw; top: 14.5vh; width: min(430px, 35vw); height: 69vh; min-height: 320px;
+  z-index: 14; display: flex; flex-direction: column; overflow: hidden;
+  padding: 4px 2px 26px;
+  background:
+    radial-gradient(120% 60% at 100% 100%, rgba(255, 150, 190, .16), transparent 60%),
+    linear-gradient(180deg, rgba(76, 49, 58, .93) 0%, rgba(58, 36, 44, .92) 100%);
+  border: 3px solid #fff6fb; border-radius: 28px;
+  box-shadow:
+    0 0 0 5px #5a3b46,
+    0 0 0 8px rgba(255, 244, 250, .95),
+    0 14px 0 rgba(146, 62, 100, .22),
+    0 24px 40px rgba(120, 50, 85, .36),
+    inset 0 0 0 2px rgba(255, 220, 235, .28),
+    inset 0 0 34px rgba(255, 160, 200, .10);
+}
+/* 左下角手写「Chat」标签 + 小星星（参考图） */
+html[data-theme="sakura"] body .slot-chat::before {
+  content: "✦"; position: absolute; right: 16px; bottom: 5px; z-index: 5;
+  font-family: "Neuro Soft", "Segoe UI Symbol", sans-serif; font-size: 17px; color: #fff6fa;
+  text-shadow: 0 0 9px rgba(255, 205, 230, .95);
+  pointer-events: none;
+}
+html[data-theme="sakura"] body .slot-chat::after {
+  content: "Chat"; position: absolute; left: 24px; bottom: 4px; z-index: 5;
+  font-family: "Neuro Soft", "Georgia", serif; font-style: italic; font-weight: 700;
+  font-size: 16px; letter-spacing: 2px; color: #ffeaf3;
+  text-shadow: 0 1px 0 rgba(30, 10, 18, .55);
+  pointer-events: none;
+}
+/* 标题栏按钮（译 / 原文 / MIC）悬浮在框内右上角 */
+html[data-theme="sakura"] body .slot-chat .cap {
+  position: absolute; top: 8px; right: 12px; left: auto; z-index: 6;
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  margin: 0; padding: 0; width: auto;
+  border-bottom: none; background: transparent; font-size: 0; letter-spacing: 0; opacity: 1;
+}
+html[data-theme="sakura"] body .slot-chat .cap .cap-ttl { display: none; }
+html[data-theme="sakura"] body .slot-chat .cap::before { display: none; }
+html[data-theme="sakura"] body .slot-chat .cap button,
+html[data-theme="sakura"] body .slot-chat .cap button.xlate,
+html[data-theme="sakura"] body .slot-chat .cap button.micbtn {
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif !important;
+  font-size: 11px !important; letter-spacing: .5px; margin-left: 0; flex: none;
+  color: #ffe3ef !important; background: rgba(255, 236, 245, .14);
+  border: 1px solid rgba(255, 214, 230, .4) !important; border-radius: 999px;
+  padding: 1px 9px !important; line-height: 1.5;
+  transition: background .15s ease, color .15s ease, transform .15s ease;
+}
+html[data-theme="sakura"] body .slot-chat .cap button:hover { background: rgba(255, 160, 200, .38); color: #fff !important; transform: translateY(-1px); }
+html[data-theme="sakura"] body .slot-chat .cap button.micbtn.off { opacity: .55; }
+html[data-theme="sakura"] body .slot-chat .cap button.micbtn.off .lbl { text-decoration-color: rgba(255, 190, 210, .8); }
+html[data-theme="sakura"] body .slot-chat .cap button.xlate.copied { color: #b8f5d6 !important; }
+
+/* 对话正文 */
+html[data-theme="sakura"] body .chatbody {
+  padding: 36px 16px 12px; flex: 1; min-height: 0;
+  color: #fff7fa; font-family: "Neuro Soft", "Neuro CJK", "KaiTi", "Microsoft YaHei", sans-serif;
+  font-size: 12.5px; line-height: 1.72; letter-spacing: .2px;
+  text-shadow: 0 1px 2px rgba(24, 8, 15, .45);
+  scrollbar-width: none;
+}
+html[data-theme="sakura"] body .chatbody::-webkit-scrollbar { display: none; }
+html[data-theme="sakura"] body .msg {
+  padding: 3px 2px; margin: 2px 0; border-left: none !important;
+  color: #fff8fb !important; font-size: 12.5px; line-height: 1.72;
+}
+html[data-theme="sakura"] body .msg.cmd,
+html[data-theme="sakura"] body .msg.user { color: #ffe2b8 !important; }
+html[data-theme="sakura"] body .msg.neuro { color: #fff8fb !important; }
+html[data-theme="sakura"] body .msg.neuro.hold { opacity: .3; }
+html[data-theme="sakura"] body .msg.neuro.unsaid { color: #c9a9b5 !important; opacity: .62; font-style: italic; }
+html[data-theme="sakura"] body .msg.neuro.partial { color: #ffd8c2 !important; }
+html[data-theme="sakura"] body .msg.sys,
+html[data-theme="sakura"] body .msg.desktop,
+html[data-theme="sakura"] body .msg.vision { color: #f3c9d8 !important; }
+html[data-theme="sakura"] body .msg.err { color: #ffb8b8 !important; }
+html[data-theme="sakura"] body .msg.neuro .typing { color: #fff8fb; }
+html[data-theme="sakura"] body .msg.neuro .typing::after { color: #ffb3d0; }
+html[data-theme="sakura"] body .chatbody ::selection,
+html[data-theme="sakura"] body .chatbody::selection { background: #ff9ec6; color: #3b222c; }
+
+/* 翻译结果条 / 退出播报层 */
+html[data-theme="sakura"] body .xlateresult {
+  background: rgba(86, 55, 65, .92); color: #ffe8f1;
+  border-bottom: 1px dashed rgba(255, 205, 225, .35);
+  border-radius: 10px; margin: 30px 8px 4px; padding: 6px 10px;
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif;
+}
+html[data-theme="sakura"] body .xlateresult .xlate-lbl { color: #ffb3d0; }
+html[data-theme="sakura"] body .exitbody {
+  position: absolute; inset: 34px 8px 28px; border-radius: 18px;
+  background: rgba(42, 25, 31, .96); color: #ffe0b8;
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", monospace;
+  border: 1px solid rgba(255, 214, 230, .22);
+}
+
+/* 输入框等（若页内还有） */
+html[data-theme="sakura"] input, html[data-theme="sakura"] textarea {
+  background: rgba(255, 249, 252, .95) !important; color: #5b3a4a !important;
+  border: 1.5px solid #ffb6d0 !important; border-radius: 12px !important;
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif !important;
+}
+
+/* 浮层（STUDY 学习面板）在少女态也换皮，避免黑块突兀 */
+html[data-theme="sakura"] .studyviz {
+  background: rgba(62, 38, 47, .96); border: 2px solid #ffd3e4;
+  border-radius: 18px; box-shadow: 0 0 0 3px rgba(90, 59, 70, .9), 0 12px 28px rgba(120, 50, 85, .35);
+  font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif;
+}
+html[data-theme="sakura"] .studyviz .bh { border-bottom: 1px solid rgba(255, 205, 225, .28); color: #ffe3ef; }
+html[data-theme="sakura"] .studyviz .sbar { border-bottom: 1px solid rgba(255, 205, 225, .2); }
+html[data-theme="sakura"] .studyviz .sbar button {
+  background: rgba(255, 238, 246, .14); color: #ffe5f0; border: 1px solid rgba(255, 200, 224, .4);
+  border-radius: 999px; font-family: "Neuro Soft", "Neuro CJK", "KaiTi", sans-serif;
+}
+html[data-theme="sakura"] .studyviz .sbar button:hover { background: rgba(255, 160, 200, .3); }
+html[data-theme="sakura"] .studyviz .sbar button.on { background: #ff8fb8; border-color: #fff; color: #fff; }
+html[data-theme="sakura"] .studyviz .sbar button.primary { background: #7ed0b0; border-color: #fff; color: #123a2c; }
+html[data-theme="sakura"] .studyviz .sbar .tp-stats,
+html[data-theme="sakura"] .studyviz .tp-msg,
+html[data-theme="sakura"] .studyviz .tp-taste { color: #f3c9d8; }
+html[data-theme="sakura"] .studyviz .tp-typebox { background: #2e1c24; color: #fff; border-color: rgba(255, 200, 224, .4); }
+
+/* ---------- 少女态隐藏界面（不隐藏聊天框）：只藏 UI 元素，壁纸/立绘/聊天保留 ---------- */
+html[data-theme="sakura"] body.hidden-mode header,
+html[data-theme="sakura"] body.hidden-mode .statusbar,
+html[data-theme="sakura"] body.hidden-mode .roombar,
+html[data-theme="sakura"] body.hidden-mode .sk-hand,
+html[data-theme="sakura"] body.hidden-mode .sk-live,
+html[data-theme="sakura"] body.hidden-mode .sk-sp { display: none !important; }
+html[data-theme="sakura"] body.hidden-mode .stage {
+  position: static; display: block; margin: 0; padding: 0;
+  left: auto; bottom: auto; width: auto; height: auto;
+  min-width: 0; max-width: none; max-height: none;
+}
+/* 覆盖暗黑 hidden-mode 的「去盒子」规则：少女态保留深棕聊天框 */
+html[data-theme="sakura"] body.hidden-mode .slot-chat {
+  position: fixed; left: 3.2vw; top: 11vh; width: min(450px, 38vw); height: 74vh;
+  display: flex; flex-direction: column; min-height: 300px;
+  background:
+    radial-gradient(120% 60% at 100% 100%, rgba(255, 150, 190, .16), transparent 60%),
+    linear-gradient(180deg, rgba(76, 49, 58, .9) 0%, rgba(58, 36, 44, .88) 100%);
+  border: 3px solid #fff6fb; border-radius: 28px;
+}
+html[data-theme="sakura"] body.hidden-mode .slot-chat .cap {
+  font-size: 0; letter-spacing: 0; opacity: 1;
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  padding: 0; margin: 0; border-bottom: none; background: transparent;
+}
+html[data-theme="sakura"] body.hidden-mode .slot-chat .chatbody { padding: 36px 16px 12px; }
+html[data-theme="sakura"] body.hidden-mode .chatbody .msg { text-shadow: 0 1px 2px rgba(24, 8, 15, .45); }
+html[data-theme="sakura"] body.hidden-mode .exitbody { background: rgba(42, 25, 31, .95); }
+html[data-theme="sakura"] body.hidden-mode #bgimg { opacity: 1; filter: saturate(1.02) brightness(1.02); }
+
+/* 减少动态偏好 */
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="sakura"] .sk-sp,
+  html[data-theme="sakura"] .sakura-girl,
+  .themebtn .tb-ic { animation: none !important; }
+}
+
+/* 窗口较矮时（≤620px 高）：压缩聊天框、隐藏批注 */
+@media (max-height: 620px) {
+  html[data-theme="sakura"] body .slot-chat { top: 12vh; height: 74vh; }
+  html[data-theme="sakura"] .sk-hand { display: none; }
+}

@@ -1,3 +1,15 @@
+// tests/verify_servo_direct_move.js —— 坐标直移回归（pink-servo.js）
+// ============================================================================
+// 【2026-12-05 用户拍板】放弃拟人化向量运动 + 视觉闭环，改回「读坐标 → 直接 moveTo」。
+// 断言组（共 6 条）：
+//   1. 直接落到目标坐标
+//   2. 越界坐标被钳制，回执如实说明
+//   3. 取消中途生效
+//   4. 短距离也精确落位
+//   5. 不再调用 locate（无视觉闭环）
+//   6. 回执含坐标层事实，不宣称"看见目标"
+// 执行：node tests/verify_servo_direct_move.js
+// ============================================================================
 const { PinkServo } = require('../js/pink-servo.js')
 
 let pass = 0, fail = 0
@@ -27,6 +39,7 @@ function makeServo(opts) {
 }
 
 async function main() {
+    // 1. 直接落到目标坐标
     {
         const h = makeServo({ start: { x: 10, y: 10 } })
         const r = await h.servo.moveTo(400, 300)
@@ -34,6 +47,7 @@ async function main() {
             && h.getPos().x === 400 && h.getPos().y === 300, JSON.stringify(r))
     }
 
+    // 2. 越界钳制
     {
         const h = makeServo({ start: { x: 0, y: 0 } })
         const r = await h.servo.moveTo(9999, 9999)
@@ -41,6 +55,7 @@ async function main() {
             && r.at.x === 799 && r.at.y === 599 && /夹/.test(r.msg), JSON.stringify(r))
     }
 
+    // 3. 取消
     {
         const h = makeServo({ start: { x: 0, y: 0 } })
         const p = h.servo.moveTo(500, 500)
@@ -49,18 +64,21 @@ async function main() {
         ok('取消生效', r.ok === false, JSON.stringify(r))
     }
 
+    // 4. 短距离精确落位
     {
         const h = makeServo({ start: { x: 100, y: 100 } })
         const r = await h.servo.moveTo(105, 103)
         ok('短距离精确落位', r.ok === true && r.at.x === 105 && r.at.y === 103, JSON.stringify(r))
     }
 
+    // 5. 不再调用 locate
     {
         const h = makeServo({ start: { x: 0, y: 0 } })
         await h.servo.moveTo(200, 200)
         ok('无视觉闭环（locate 零调用）', h.locateCalls() === 0, 'calls=' + h.locateCalls())
     }
 
+    // 6. 回执只说坐标层事实
     {
         const h = makeServo({ start: { x: 0, y: 0 } })
         const r = await h.servo.moveTo(50, 60)

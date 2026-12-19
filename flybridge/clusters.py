@@ -1,15 +1,40 @@
+"""clusters.py -- emotions that grow out of the substrate, not out of a table.
+
+Old design: 28 hand-written prototypes in 4-axis space -> nearest label.
+That is an instruction written by a human, which is what we are trying to avoid.
+
+New design
+----------
+The brain produces a continuous affect vector every step. A growing k-means
+("online, never frozen") turns the *visited region* of that space into
+clusters. A cluster is an emotion only in the weak sense that it is a
+recurrent mode of this individual's affect dynamics.
+
+Labels are learned, not given:
+* each cluster keeps a weight vector over the expression vocabulary
+  (the 28 keys Neuro already has -- that is only an OUTPUT ALPHABET,
+   like a mouth, not a definition of emotion);
+* the weights start at zero -> `expression` is null and the client should fall
+  back to neutral;
+* when a reward arrives while a cluster is active, the expression that was
+  actually used gets reinforced (see `reinforce`).
+
+So: the *structure* of emotion is emergent (clusters), and the *word* for it is
+learned from what happens after she shows it.
+"""
 from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 
-from .paths import STATE
+from .paths import STATE  # noqa: E402  （受 NEURO_STATE_DIR 管辖，测试可隔离）
 
 MAX_CLUSTERS = 48
-NEW_CLUSTER_DIST = 0.45
-MOVE_RATE = 0.02
+NEW_CLUSTER_DIST = 0.45      # in 4-axis units (axes are tanh'd to -1..1)
+MOVE_RATE = 0.02             # centroid drift per visit
 MAX_EXPR = 64
 
 
@@ -17,13 +42,14 @@ class AffectClusters:
     def __init__(self):
         self.centroids: list[list[float]] = []
         self.counts: list[int] = []
-        self.expr: list[dict] = []
+        self.expr: list[dict] = []          # per cluster: {expression: weight}
         self.last_id = -1
         self.last_dist = 1e9
         self.updates = 0
 
+    # ---- online clustering -------------------------------------------
     def observe(self, axes: dict) -> dict:
-
+        """Feed one affect vector; returns {cluster, distance, confidence, was_new}."""
         x = np.asarray([axes.get(k, 0.0) for k in ("valence", "arousal", "tension", "satiety")],
                        dtype=np.float32)
         self.updates += 1
@@ -44,6 +70,7 @@ class AffectClusters:
                 i = len(self.centroids) - 1
                 dist = 0.0
             else:
+                # move the centroid toward this sample (online mean-ish)
                 c = np.asarray(self.centroids[i], dtype=np.float32)
                 c = c + MOVE_RATE * (x - c)
                 self.centroids[i] = c.astype(float).tolist()
@@ -60,6 +87,7 @@ class AffectClusters:
         self.counts.append(1)
         self.expr.append({})
 
+    # ---- learned labels ----------------------------------------------
     def expression(self) -> str | None:
         if self.last_id < 0 or self.last_id >= len(self.expr):
             return None
@@ -69,7 +97,7 @@ class AffectClusters:
         return max(w.items(), key=lambda kv: kv[1])[0]
 
     def reinforce(self, expression: str | None, reward: float):
-
+        """Called when the client reports what she showed / what happened after."""
         if not expression or self.last_id < 0 or self.last_id >= len(self.expr):
             return
         d = self.expr[self.last_id]
@@ -78,6 +106,7 @@ class AffectClusters:
             keep = sorted(d.items(), key=lambda kv: -abs(kv[1]))[:MAX_EXPR]
             self.expr[self.last_id] = dict(keep)
 
+    # ---- disk ---------------------------------------------------------
     def save(self, path: str = "clusters.json") -> str:
         STATE.mkdir(parents=True, exist_ok=True)
         p = STATE / path

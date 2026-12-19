@@ -9,33 +9,40 @@
 <body>
     <canvas id="canvas"></canvas>
 
-    
+    <!-- 【2026-12-12】粉色假光标已退役：Neuro 直接驱动共享的真实白鼠标，无 overlay 窗口。 -->
 
+    <!-- 状态可视化（W7）：字幕上方状态胶囊 + 屏幕感知角括号。
+         全部由 body[data-state] 驱动，不拦截鼠标。 -->
     <div id="state-chip" role="status"></div>
     <div class="vision-bracket" aria-hidden="true"></div>
     <div id="state-live" aria-live="polite" class="sr-only"></div>
 
     <div id="subtitle-container">
         <p id="subtitle-text"></p>
-
+        <!-- 【字幕分页】页码 + 圆点指示（跟语音同步翻页） -->
         <div id="subtitle-page">
             <span id="subtitle-page-num"></span>
             <span id="subtitle-page-dots"></span>
         </div>
     </div>
 
+    <!-- 文本输入：Ctrl+T 显隐（也可直接点右下角）。
+         文本通道【优先级高于语音】：输入框获得焦点或里面有内容时，
+         语音识别会被挂起，你打字时的鼠标点击/键盘声不会被当成说话，
+         也就不会打断她。回车发送。 -->
     <div id="text-input-bar">
         <input id="text-input" type="text" autocomplete="off" spellcheck="false"
                placeholder="说点什么…（Ctrl+T 隐藏）" />
         <button id="text-send" type="button">发送</button>
     </div>
 
+    <!-- Live2D / PIXI 依赖：改用本地 vendor 目录，避免 CDN 网络波动导致模型加载失败 -->
     <script src="vendor/live2dcubismcore.min.js"></script>
     <script src="vendor/live2d.min.js"></script>
     <script src="vendor/pixi.min.js"></script>
     <script src="vendor/pixi-live2d-display.js"></script>
     <script src="vendor/pixi-live2d-display-extra.js"></script>
     <script src="js/state-visual.js"></script>
-    <script src="js/app.js"></script>
+    <script src="app.js"></script>
 </body>
 </html>

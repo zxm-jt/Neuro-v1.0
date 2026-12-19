@@ -1,5 +1,15 @@
 'use strict';
 
+/**
+ * 输入暂存：ASR 已经给出最终文本，但先不交给 LLM。
+ *
+ * 这是「输入延迟」，与播出闸门（SpeechGate，管的是 TTS 输出）完全独立。
+ * 语义：
+ *   - enqueue 后等 delayMs 再提交；
+ *   - 等待期内又来一句（用户改口）→ 用最新一句覆盖旧句并重新计时；
+ *   - cancel（打断 / 停语 / 新一轮）→ 整条丢弃，绝不补交；
+ *   - flush（退出）→ 立刻提交，避免用户的话永远丢失。
+ */
 class InputHold {
     constructor(delayMs, onSubmit) {
         this.delayMs = Math.max(0, Number(delayMs) || 0);

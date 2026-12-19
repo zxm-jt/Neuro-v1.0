@@ -1,3 +1,23 @@
+// ============================================================================
+// halo-engine.js —— HALOFLUX 光环引擎（移植自 Ryder191/haloflux，MIT License）
+//
+// 原项目：https://github.com/Ryder191/haloflux
+// 说明：这是作者原创的「节拍驱动的多层光环粒子系统」渲染核心，原样移植
+//       （剥离了 haloflux 的调参控制台 / BGM / KPI 面板等无关 UI），
+//       只保留纯光环渲染。光环的状态可绑定真实后台信号：
+//         · backend 在线 → 光环正常节奏；离线 → 节奏骤降、整体变暗
+//         · tts 播放   → 整体节拍 tempo 提升（她说话时光环更活跃）
+//         · 对话更新   → 触发一次 comet 爆发（脉冲）
+//
+// 使用：
+//   <canvas id="halo"></canvas>
+//   initHalo('halo');           // 初始化并开始渲染
+//   setHaloState({ backend:true, ttsPlaying:false });  // 每 tick 更新状态
+//
+// 性能说明：作者原作做了分层离屏缓冲（web/trail/glow/far）+ DPR 上限 2，
+//           这是它不卡的关键。此处完整保留。
+// ============================================================================
+
 (function () {
   'use strict';
 
@@ -12,9 +32,9 @@
   const easeO = t => 1 - Math.pow(1 - t, 3);
   const hash = x => { const s = Math.sin(x * 12.9898) * 43758.5453; return s - Math.floor(s); };
 
-  let DPR = 1;
-  const GS = 4;
-  const FS = 0.4;
+  let DPR = 1;   // 强制 1x 渲染：高分屏下 2x 会 4 倍像素重绘，既卡又糊
+  const GS = 4;      // glow buffer downscale（更大→更省）
+  const FS = 0.4;    // far-layer buffer (depth of field)
 
   let stage, S, S_MAIN, HAS_FILTER;
   let W, H, cx, cy, R, RO, RMAX, thV, thS;
@@ -27,11 +47,14 @@
   let shots = [], shotI = 0, shotT = 0, camPhase = 'hold', camFrom = null;
   const cam = { x: 0, y: 0, z: 1 };
 
+  // —— 状态绑定（由外部 setHaloState 驱动）——
   const ext = { backend: true, ttsPlaying: false };
 
+  // 节拍时钟
   const PATTERN = [0.5, 0.25, 0.25, 0.5, 0.5, 0.75, 0.25, 0.25, 0.25, 1.0];
   let beatT = 0.4, beatI = 0, sinceBeat = 9, beatN = 0, env = 0;
 
+  // —— 配置（性能优化版：降粒子数/降帧，兼顾流畅与清晰）——
   const C = {
     tempo: 2.5, camera: 0, camZoom: 1, glow: 0.7, scan: 1,
     ringSpeed: 3, ringPause: 1.2, ringWidth: 1.1, rimBright: 1.4, rimWidth: 1.1, dataFlicker: 1,
@@ -44,6 +67,7 @@
   };
   const zf = z => 1 + (z - 1) * C.camZoom;
 
+  // —— 通用工具 ——
   function mk(w, h) {
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.ceil(w * DPR)); c.height = Math.max(1, Math.ceil(h * DPR));
@@ -56,6 +80,7 @@
     c.x = c.getContext('2d'); c.x.setTransform(d, 0, 0, d, 0, 0); return c;
   }
 
+  // —— 相机 ——
   function camT(ctx, d) { ctx.setTransform(d * cam.z, 0, 0, d * cam.z, d * (W / 2 - cam.x * cam.z), d * (H / 2 - cam.y * cam.z)); }
   function camTk(ctx, d, k) {
     const z = 1 + (cam.z - 1) * k, x = W / 2 + (cam.x - W / 2) * k, y = H / 2 + (cam.y - H / 2) * k;
@@ -105,7 +130,9 @@
     clampCam();
   }
 
+  // —— 节拍 ——
   function updateBeat(dt) {
+    // 状态绑定：离线则整体节拍骤降（0.25 倍），tts 播放则提升到 1.5 倍
     const k = (ext.backend ? 1 : 0.25) * (ext.ttsPlaying ? 1.5 : 1);
     beatT -= dt;
     sinceBeat += dt;
@@ -126,6 +153,7 @@
     for (let i = 0; i < Math.round(2 * C.dataFlicker); i++) pick(slots).flash = rr(0.35, 0.7);
   }
 
+  // —— 内部网线 ——
   function buildWeb() {
     const size = 2 * R + 4, d = Math.min(DPR, 1.5);
     webBase = mkd(size, size, d);
@@ -188,6 +216,7 @@
     return { cv, t, sp, mode, px: p.x, py: p.y, b: rnd() < 0.1 };
   }
 
+  // —— 彗星 ——
   function spawnComet() {
     const lines = [], n = Math.max(2, Math.round((8 + (rnd() * 12 | 0)) * C.cometLines));
     if (rnd() < 0.6) {
@@ -217,6 +246,7 @@
     ctx.stroke();
   }
 
+  // —— 外层光束层 ——
   let GR = {};
   function makeProfile(n) {
     const prof = []; let v = rr(0.45, 1), run = 0;
@@ -487,6 +517,7 @@
     S.globalAlpha = 1;
   }
 
+  // —— 前景光斑 ——
   function mkBokehSprite() {
     const c = document.createElement('canvas'); c.width = c.height = 128;
     const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -518,6 +549,7 @@
     S.globalAlpha = 1; S.globalCompositeOperation = 'source-over';
   }
 
+  // —— 圆环（数据块矩阵）——
   const RING_SC = 2.4;
   const easeOX = t => t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
   const rot = { from: 0, to: 0, t: 1, dur: 1, hold: 0, ease: easeIO };
@@ -765,6 +797,7 @@
     S.restore();
   }
 
+  // —— 主绘制 ——
   function drawStage(dt) {
     updateBeat(dt); updateCam(dt); updateOuter(dt);
     if (rnd() < dt * C.cometTrickle) spawnComet();
@@ -882,6 +915,7 @@
     W = r.width; H = r.height;
     stage.width = W * DPR; stage.height = H * DPR;
     S = stage.getContext('2d'); S_MAIN = S; HAS_FILTER = 'filter' in S;
+    // 光环居中、尺寸适中：作为视觉主体但不遮住下方日志
     cx = W * 0.5; cy = H * 0.42;
     R = Math.min(H * 0.34, W * 0.26);
     RO = R + Math.max(46, Math.min(110, H * 0.13, W * 0.06)) * C.ringWidth;
@@ -898,6 +932,7 @@
     buildShots();
   }
 
+  // 目标帧率 ~30fps：每 2 帧才真正绘制一帧，显著降低 CPU/GPU 占用
   let frameSkip = 0;
   function frame(now) {
     if (!ready) { last = now; requestAnimationFrame(frame); return; }
@@ -909,12 +944,15 @@
   function resizeAll() {
     const r = stage.getBoundingClientRect();
     if (r.width < 20 || r.height < 20) { ready = false; return; }
-    DPR = 1;   
+    DPR = 1;   // 锁定 1x：避免高分屏 2x 导致 4 倍像素重绘（卡 + 糊）
     resizeStage();
     ready = true;
     if (!started) { started = true; last = performance.now(); requestAnimationFrame(frame); }
   }
 
+  // ==========================================================================
+  // 对外接口
+  // ==========================================================================
   function initHalo(canvasId) {
     stage = document.getElementById(canvasId);
     if (!stage) return;
@@ -924,7 +962,7 @@
       window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(resizeAll, 120); });
     }
     resizeAll();
-    
+    // 兜底：若初次布局未就绪（尺寸为 0），延迟重试直到拿到尺寸
     if (!ready) {
       let retry = 0;
       const tryAgain = () => {
@@ -936,10 +974,12 @@
     }
   }
 
+  // 状态绑定：外部每个 tick 调用，驱动光环的节奏/呼吸/脉冲
   function setHaloState(state) {
     if (!state) return;
     if (state.backend !== undefined) ext.backend = !!state.backend;
     if (state.ttsPlaying !== undefined) ext.ttsPlaying = !!state.ttsPlaying;
+    // 对话更新脉冲：外部检测到新对话时触发一次 comet 爆发
     if (state.pulse) { spawnComet(); spawnComet(); }
   }
 

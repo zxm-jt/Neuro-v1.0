@@ -1,3 +1,16 @@
+"""spare_pool.py -- find the neurons that are idle without input, and turn them
+into named "port pools" the bridge can attach to.
+
+Why: 34.6% of the MaleCNS connectome never fires under our current inputs
+(measured 2026-11-20: 57,608 / 166,700 in 100 frames, mostly *_intrinsic).
+Those neurons are not useless -- they are unconnected. This module picks a
+manifest of pools (which superclass, how to sample, how many) and writes it as
+DATA (ports/spare_pool.json) so re-wiring never requires code changes.
+
+Usage:
+    python -m flybridge.spare_pool            # write ports/spare_pool.json
+    python -m flybridge.spare_pool --check    # print what is currently in it
+"""
 from __future__ import annotations
 
 import argparse
@@ -6,14 +19,16 @@ import os
 import sys
 from pathlib import Path
 
+# 数据位置交给 flybrain：$FLY_DATA 或 ~/fly-data；首次运行会自动下载。
 if os.environ.get("NEURO_FLY_DATA"):
     os.environ["FLY_DATA"] = os.environ["NEURO_FLY_DATA"]
 
-import numpy as np
+import numpy as np  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PORTS = HERE / "ports"
 
+# Default pools. Which superclass / how to pick / how many are DATA, not logic.
 DEFAULT_POOLS = {
     "affect_integrator": {"superclass": ["cb_intrinsic"], "pick": "low_rate", "n": 1200},
     "speak_drive":       {"superclass": ["cb_intrinsic"], "pick": "random",   "n": 400},
@@ -34,7 +49,7 @@ def build(measure_frames: int = 100, seed: int = 64) -> dict:
     seen = np.zeros(b.n, dtype=bool)
     for _ in range(measure_frames):
         seen[b.step()] = True
-    rate = seen.astype(np.float32)
+    rate = seen.astype(np.float32)  # crude 0/1 activity over the window
 
     rng = np.random.default_rng(seed)
     pools = {}

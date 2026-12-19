@@ -42,8 +42,9 @@ function makeLParam(x, y) {
     return '([IntPtr](((' + y + ' -band 0xFFFF) -shl 16) -bor (' + x + ' -band 0xFFFF)))'
 }
 
-// 【谁先点到算谁的】白色和粉色光标平等：用户刚点过同一区域则判用户赢，
-// 不同区域两者照常同时进行。
+// 【谁先点到算谁的】用户白色鼠标和 Neuro 粉色鼠标是平等的。
+// 若用户在极短窗口内已经点过【同一区域】，判用户赢，本次粉色投递作废；
+// 不同区域则两者照常同时进行，互不抢光标。
 function raceGuardSnippet(x, y, race) {
     race = race || {}
     const ms = Math.max(0, Math.min(600, Number(race.windowMs) || 150))
@@ -130,6 +131,7 @@ function buildFindWindowAt(x, y) {
 }
 
 // 【无光标滚轮】把 WM_MOUSEWHEEL / WM_MOUSEHWHEEL 直接投递给粉色光标下的窗口。
+// 不需要动系统光标；Chromium/游戏若只认 raw input 会返回 FALLBACK。
 function buildCursorlessScroll(x, y, amount, direction, race) {
     const horizontal = (direction === 'left' || direction === 'right')
     const negative = (direction === 'down' || direction === 'left')

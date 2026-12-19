@@ -1,12 +1,26 @@
+/**
+ * 验证「持续录音、只对文本有反应」这条新逻辑。
+ *
+ * 用户原话："不应该监听到有声音才录音，而是一直在录音，直到有文本结束"
+ *           "一直在监听噪音，导致他永远开不了口"
+ *
+ * 测三件事：
+ *   1) 每个音频帧都推给 WS（不看任何门控），所以"一直在录音"成立；
+ *   2) 只收到 utterance（有文本）才回调 onSpeechRecognized，空文本不触发；
+ *   3) suspend/resume 走的是 tts 控制帧，不影响音频持续推送。
+ */
 const path = require('path');
 
+// ---------- 假 WebSocket ----------
 class FakeWS {
     constructor(url) {
         this.url = url;
-        this.readyState = 1;
+        this.readyState = 1;          // 直接当已连接
         this.bufferedAmount = 0;
-        this.sent = [];
+        this.sent = [];               // 所有发出去的东西
         FakeWS.last = this;
+        // 真实浏览器里 onopen 由事件循环异步触发，桩里同步补上，
+        // 这样测试才能覆盖"连上之后才开始送音频"这条路径。
         if (this.onopen) this.onopen();
     }
     send(x) {
@@ -14,11 +28,13 @@ class FakeWS {
         else this.sent.push({ type: 'audio', bytes: x.byteLength ?? x.length });
     }
     close() { this.readyState = 3; }
+    // 模拟后端推一条消息
     push(obj) { if (this.onmessage) this.onmessage({ data: JSON.stringify(obj) }); }
 }
 
 global.WebSocket = FakeWS;
 
+// 假 DOM / 音频环境
 global.window = { innerWidth: 1920, innerHeight: 1080, AudioContext: null, webkitAudioContext: null };
 global.navigator = { mediaDevices: {} };
 global.performance = { now: () => Date.now() };
@@ -39,6 +55,7 @@ function ck(name, cond, extra) {
 const fs = require('fs');
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'js', 'asr-processor.js'), 'utf8');
 function constOf(n) {
+    // 支持 "512 * 1024" 这种表达式：取到分号为止，交给 eval 求值
     const m = SRC.match(new RegExp(`const\\s+${n}\\s*=\\s*([^;\\n]+);`));
     if (!m) return NaN;
     // eslint-disable-next-line no-eval
@@ -65,6 +82,7 @@ console.log('\n=== 1. URL 推导（未显式配置时由 asr_url 推出来）===
 {
     const p = Object.create(ASRProcessor.prototype);
     const cfg = { asr: { asr_url: 'http://127.0.0.1:6006/v1/upload_audio' } };
+    // 复刻构造器里的推导逻辑
     let u = (cfg.asr && cfg.asr.stream_url) || null;
     if (!u && cfg.asr.asr_url) {
         const url = new URL(cfg.asr.asr_url);
@@ -79,7 +97,8 @@ console.log('\n=== 2. 持续推送：每帧都发，不看门控 ===');
     p.connectStream();
     ck('连接建立后 _wsState=open', p._wsState === 'open', p._wsState);
 
-    const pcm = new Uint8Array(682);
+    // 模拟 onaudioprocess 里的推送逻辑（与源码一致）
+    const pcm = new Uint8Array(682);   // 1024/3 ≈ 341 采样 → 682 字节
     const FRAMES = 100;
     for (let i = 0; i < FRAMES; i++) p._streamSendAudio(pcm);
     const audioMsgs = p._ws.sent.filter(m => m.type === 'audio');
@@ -97,6 +116,9 @@ console.log('\n=== 3. 积压保护：后端忙时丢帧保实时性 ===');
     ck('积压超限时丢帧', p._ws.sent.filter(m => m.type === 'audio').length === 0);
     p._ws.bufferedAmount = 0;
     p._streamSendAudio(pcm);
+    // 【2026-11-29】实现已从"积压就丢帧"改成"先暂存、缓过来按序补发"，
+    // 所以这里应当收到【暂存的那一帧 + 当前帧】共 2 帧，而不是 1 帧。
+    // 旧断言写死 1 是上一版的语义，属于测试过期，不是实现坏了。
     const after = p._ws.sent.filter(m => m.type === 'audio');
     ck('恢复正常后补发暂存帧+当前帧（共 2 帧）', after.length === 2, after.length);
     ck('补发后每帧字节数仍正确', after.every(m => m.bytes === 682), after.map(m => m.bytes));
@@ -134,6 +156,9 @@ console.log('\n=== 5. suspend/resume 走 paused 控制帧，且不影响音频�
     p._mergeBuf = ''; p._mergeBufRaw = ''; p._silenceStart = 0; p._asrQueue = [];
     p._bargeInSegment = false; p.recordWatchdog = null; p._mergeTimer = null;
 
+    // 【2026-10-31】两种挂起语义：
+    //   suspendMic(true)  = 文本优先/退出 → 必须让后端丢弃语音；
+    //   suspendMic(false) = 空闲挂起     → 绝不能暂停后端（否则彻底不识别）。
     p.suspendMic(true);
     let ctrl = p._ws.sent.filter(m => m.type === 'ctrl');
     ck('挂起(需后端丢弃)发出 paused=true', ctrl.length === 1 && ctrl[0].data.paused === true, ctrl);
@@ -143,6 +168,7 @@ console.log('\n=== 5. suspend/resume 走 paused 控制帧，且不影响音频�
     ctrl = p._ws.sent.filter(m => m.type === 'ctrl' && m.data.paused === true);
     ck('空闲挂起不发 paused（保住识别）', ctrl.length === 0, ctrl);
 
+    // 挂起期间音频【继续】推送 —— 这正是"一直在录音"
     const pcm = new Uint8Array(682);
     for (let i = 0; i < 10; i++) p._streamSendAudio(pcm);
     ck('挂起期间音频仍持续推送', p._ws.sent.filter(m => m.type === 'audio').length === 10);
@@ -157,9 +183,16 @@ console.log('\n=== 5. suspend/resume 走 paused 控制帧，且不影响音频�
 
 console.log('\n=== 6. 流式在线时不再走旧的开录音路径 ===');
 {
+    // 源码级断言：onset 处应在 startRecording() 前有流式短路。
+    // 【本轮更新】断言方式变了：上一轮我在短路分支里写的是裸 `return;`，
+    // 这一轮为了让"电平兜底"和"F0 onset"两条路径都能短路，把 startRecording
+    // 的总闸门移到了函数入口（唯一入口），短路改成了 if/else 结构，
+    // 所以不能再用"分支里有没有 return"来判断，改为断言【入口总闸门】。
     const startIdx = SRC.indexOf('startRecording() {');
     ck('存在 startRecording() 入口', startIdx > 0);
     if (startIdx > 0) {
+        // 【2026-11-29】窗口从 1400 放宽到 3000：入口新增了"空转熔断/提交冷却"
+        // 的守卫（约 600 字符），置 isRecording 的位置被推后了。
         const head = SRC.slice(startIdx, startIdx + 3000);
         const gateIdx = head.indexOf('this._streamOnline()');
         const setIdx = head.indexOf('this.isRecording = true');
@@ -174,6 +207,7 @@ console.log('\n=== 6. 流式在线时不再走旧的开录音路径 ===');
         /if\s*\(this\._streamOnline\(\)\)\s*\{\s*\/\/\s*流式在跑\s*→\s*不开录/.test(SRC));
     // 旧的 POST 路径仍作为兜底保留
     ck('旧路径仍保留为兜底（WS 没连上时用）', /旧路径/.test(SRC));
+    // 流式在线判断以 readyState 为准而非标记
     ck('流式在线判断以 readyState 为准而非标记',
         /readyState === 1/.test(SRC) && /_streamOnline\(\)\s*\{[\s\S]{0,200}readyState/.test(SRC));
 }

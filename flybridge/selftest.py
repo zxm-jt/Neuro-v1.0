@@ -1,3 +1,14 @@
+"""selftest.py -- end-to-end check of the bridge (no GUI, no Neuro).
+
+    D:\\flybrain\\.venv\\Scripts\\python.exe -m flybridge.selftest
+
+What it proves:
+  1. server boots and answers /health within 15 s
+  2. /out shape + ranges (axes in [-1,1], actions in [0,1], emotion label present)
+  3. a sensory injection actually reaches the connectome (a pool rate changes)
+  4. /reward updates the read-out head (persisted to heads/default.json)
+  5. state survives a kill: restart resumes from the last autosave frame
+"""
 from __future__ import annotations
 
 import json
@@ -115,9 +126,9 @@ def main() -> int:
 
     print("[5] restart resumes from autosave")
     frame_before = get("/health")["frame"]
-    time.sleep(13.0)
+    time.sleep(13.0)                      # let the 12 s autosave fire
     saved = get("/health")["frame"]
-    p.kill()
+    p.kill()                              # hard kill = simulate a crash
     p.wait(timeout=10)
     p2 = spawn("b")
     if not wait_up():

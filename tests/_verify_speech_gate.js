@@ -1,3 +1,16 @@
+/**
+ * tests/_verify_speech_gate.js —— 播出闸门 / 打断让位 / 总结再输出 的离线验证
+ *
+ * 验证四件事（都是用户 2026-11-29 报的痛点）：
+ *   ① 每轮首段前有"思考窗口"（first_hold_ms），不是生成完立刻炸出来；
+ *   ② 用户开口（声学命中）→ 闸门关：当前这段播完就停，后面的攒着不播；
+ *   ③ 用户只是"嗯"了一声（ack）→ 把攒着的内容压成 1~2 句再播（/v1/condense）；
+ *   ④ 任何一条路径都不能把她弄哑（压缩失败 / 切句失败 / 闸门到期 都要能继续）。
+ *
+ * 跑法：
+ *   env -u ELECTRON_RUN_AS_NODE node tests/_verify_speech_gate.js
+ * （纯 Node 即可，不需要 Electron：播放与合成都被替身接管。）
+ */
 'use strict';
 
 global.window = { AudioContext: function () {}, webkitAudioContext: function () {} };
@@ -6,12 +19,14 @@ const { EnhancedTextProcessor } = require('../js/tts-processor.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ---------- 观测记录 ----------
 const events = [];
 const t0 = Date.now();
 function mark(what, extra) {
     events.push({ at: Date.now() - t0, what, extra: extra === undefined ? '' : String(extra) });
 }
 
+// 让 tts-processor 能跑起来：合成与播放都换成"立即成功"的替身。
 function makeTts(opts) {
     const cfg = {
         ui: { speech_gate: Object.assign({ enabled: true, first_hold_ms: 120, max_hold_ms: 3000 }, opts || {}) },
@@ -26,6 +41,7 @@ function makeTts(opts) {
         return { fake: true, text };
     };
 
+    // 每段"播放"耗时 —— 模拟念一句话需要的时间
     tts.playAudioWithTextSync = async function () {
         const txt = this.currentSegmentText || '';
         mark('play', txt);
@@ -42,6 +58,9 @@ function makeTts(opts) {
         else { fail++; console.log('FAIL:', msg); }
     };
 
+    // ============================================================
+    // 场景 1：首段思考窗口
+    // ============================================================
     events.length = 0;
     {
         const tts = makeTts({ first_hold_ms: 200 });
@@ -58,6 +77,9 @@ function makeTts(opts) {
         await sleep(60);
     }
 
+    // ============================================================
+    // 场景 2：用户开口 → 播完当前段就停，后续攒着
+    // ============================================================
     events.length = 0;
     {
         const tts = makeTts({ first_hold_ms: 60, playMs: 120 });
@@ -66,12 +88,14 @@ function makeTts(opts) {
         tts._enqueueSegment('Sentence one is fairly long.');
         tts._enqueueSegment('Sentence two comes next.');
         tts._enqueueSegment('Sentence three is last.');
+        // 等"第 1 段真的开始播"再模拟打断 —— 用轮询而不是拍一个固定时长，
+        // 否则机器快慢不同会让这条断言随机失败（合成/调度各需要几十毫秒）。
         for (let i = 0; i < 40 && !events.some((e) => e.what === 'play'); i++) await sleep(20);
         await sleep(20);
         const before = events.filter((e) => e.what === 'play').length;
-        tts.gateHold(1500, 'user-voice');
+        tts.gateHold(1500, 'user-voice');       // 用户开口（声学命中）
         mark('gate-hold');
-        await sleep(600);
+        await sleep(600);                       // 远超一段的播放时长
         const after = events.filter((e) => e.what === 'play').length;
         const pending = tts.pendingSpeechText();
         ok(before >= 1, '打断前已经在播（播放次数=' + before + '）');
@@ -79,6 +103,7 @@ function makeTts(opts) {
         ok(/two/.test(pending) || /three/.test(pending), '没播的内容仍握在队列里: "' + pending + '"');
         ok(tts.isPlaying() === true, 'isPlaying() 仍为 true（她还没说完）');
 
+        // 用户安静下来 → 开闸 → 继续播
         tts.gateRelease('user-quiet');
         await sleep(500);
         const resumed = events.filter((e) => e.what === 'play').length;
@@ -87,6 +112,9 @@ function makeTts(opts) {
         await sleep(60);
     }
 
+    // ============================================================
+    // 场景 3：ack + 压缩 → 播的是压缩版
+    // ============================================================
     events.length = 0;
     {
         const tts = makeTts({ first_hold_ms: 60, playMs: 90 });
@@ -123,6 +151,9 @@ function makeTts(opts) {
         await sleep(60);
     }
 
+    // ============================================================
+    // 场景 4：压缩失败 → 原样播，绝不哑掉
+    // ============================================================
     events.length = 0;
     {
         const tts = makeTts({ first_hold_ms: 60, playMs: 80 });
@@ -145,6 +176,9 @@ function makeTts(opts) {
         await sleep(60);
     }
 
+    // ============================================================
+    // 场景 5：闸门到期自愈（忘了 release 也不会永久哑）
+    // ============================================================
     events.length = 0;
     {
         const tts = makeTts({ first_hold_ms: 50, playMs: 70, max_hold_ms: 1200 });
@@ -154,7 +188,7 @@ function makeTts(opts) {
         tts._enqueueSegment('Second sentence after the stuck gate.');
         for (let i = 0; i < 40 && !events.some((e) => e.what === 'play'); i++) await sleep(20);
         await sleep(20);
-        tts.gateHold(60000, 'leak-test');
+        tts.gateHold(60000, 'leak-test');       // 故意请求 60s
         const span = tts._gate.holdUntil - Date.now();
         ok(span <= 1250, '请求 60s 被 max_hold_ms 封顶（实得 ' + span + 'ms）');
         await sleep(1500);

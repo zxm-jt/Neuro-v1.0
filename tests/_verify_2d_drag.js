@@ -1,3 +1,8 @@
+// 【2026-11-29】2D 拖动 / 缩放回归：不启 Electron，直接给控制器喂假 DOM 事件。
+// 钉住三个真实故障：
+//   1) 进入人物后 120ms 内的点击被限频吞掉 → 拖不动 / 滚轮没反应；
+//   2) 拖动中鼠标事件被穿透切换吃掉 → isDragging 卡死；
+//   3) 拖动收尾用陈旧的 PIXI 鼠标坐标 → 穿透状态错乱。
 const Module = require('module');
 const assert = require('assert');
 
@@ -67,11 +72,12 @@ const delay = (ms) => new Promise(r => setTimeout(r, ms));
     fire('mousemove', mouse(150, 150));
     assert.strictEqual(lastIgnore(), false, '进入人物应立即关穿透');
     fire('mousemove', mouse(0, 0));
-    await delay(140);
+    await delay(140);   // 出去被限频 120ms，这是设计内的（防光标闪）
     assert.strictEqual(lastIgnore(), true, '离开人物应恢复穿透');
     fire('mousemove', mouse(150, 150));
     assert.strictEqual(lastIgnore(), false, '刚出去又进来也必须立即关穿透（否则点击被吞）');
 
+    // ---- 2) 拖动：指针抓住 + 位置跟随 ----
     fire('pointerdown', Object.assign(mouse(150, 150), {
         button: 0, pointerId: 7, target: { tagName: 'CANVAS' }, preventDefault() {}
     }));
@@ -81,6 +87,7 @@ const delay = (ms) => new Promise(r => setTimeout(r, ms));
     assert.strictEqual(model.x, 50, '模型 X 应跟随指针');
     assert.strictEqual(model.y, 30, '模型 Y 应跟随指针');
 
+    // ---- 3) 收尾：仍在人物上，不应误开穿透 ----
     fire('pointerup', { pointerId: 7 });
     assert.strictEqual(c.isDragging, false, 'pointerup 应结束拖动');
     assert.strictEqual(lastIgnore(), false, '松手时仍在人物上，不应恢复穿透');

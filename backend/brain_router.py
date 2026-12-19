@@ -1,4 +1,21 @@
-"""双脑路由器 —— 本地小脑（Ollama）与云端大脑（DeepSeek）的分派与接管。"""
+"""双脑路由器 —— 本地小脑（Ollama）与云端大脑（DeepSeek）的分派与接管。
+
+【定位】
+不放模型、不做推理，只回答三个问题：
+  1. 这个任务该给谁做？（fast_tasks / embeddings / 主对话兜底）
+  2. 本地那台 Ollama 现在活着吗？（健康探测 + 熔断，避免每次都等连接超时）
+  3. 云端挂了，本地能不能立刻顶上？（open_local_chat 给 agent_bridge 用）
+
+【为什么主对话不交给本地】
+system_prompt(11034 字) + persona_examples(7481 字) ≈ 1.2 万 token 预填充。
+CPU 跑 3B 预填充约 100~200 tok/s → 第一句要 60~120 秒，实时语音对话不可能。
+所以：本地只接「短进短出」的活（纠错/翻译/判定/摘要/向量），
+主对话留在 DeepSeek，本地只在云端失联时做兜底（会变笨，但不会哑）。
+
+【熔断】
+本地断掉时，每次调用都去连一次会白等 timeout。所以失败一次就记
+local_down_until，冷却期内直接判定不可用，调用方走原来的云端/兜底路径。
+"""
 
 import json
 import os
@@ -15,12 +32,12 @@ _LOCK = threading.Lock()
 _STATE = {
     "cfg": None,
     "cfg_mtime": 0.0,
-    "local_down_until": 0.0,
+    "local_down_until": 0.0,   # 本地探测失败后的冷却截止
     "last_probe": 0.0,
     "probe_ok": None,
-    "models": None,
+    "models": None,            # 已装模型名缓存
     "models_ts": 0.0,
-    "cloud_down_until": 0.0,
+    "cloud_down_until": 0.0,   # 云端 402/断网的冷却截止（供上层查询）
 }
 
 _DEFAULTS = {
@@ -41,11 +58,11 @@ _DEFAULTS = {
 }
 
 _COOL_DOWN_S = 20.0      # 本地挂掉后的重试间隔
-_PROBE_TTL_S = 5.0
+_PROBE_TTL_S = 5.0       # 健康探测结果缓存时长
 
 
 def _read_cfg():
-
+    """读 config.json（按 mtime 缓存，改配置不用重启后端）。"""
     with _LOCK:
         try:
             mt = _CONFIG.stat().st_mtime
@@ -88,7 +105,7 @@ def base_url():
 
 
 def origin():
-
+    """去掉 /v1，得到 Ollama 服务根地址（/api/* 用）。"""
     u = base_url()
     return u[:-3] if u.endswith("/v1") else u
 
@@ -97,8 +114,9 @@ def key():
     return str(_local().get("key") or "ollama")
 
 
+# ============ 健康探测 + 熔断 ============
 def _probe(timeout=1.5):
-
+    """GET /api/tags —— 只判活，不判有没有模型。"""
     now = time.time()
     if now - _STATE["last_probe"] < _PROBE_TTL_S and _STATE["probe_ok"] is not None:
         return _STATE["probe_ok"]
@@ -118,7 +136,7 @@ def _probe(timeout=1.5):
 
 
 def alive():
-
+    """本地小脑当前能不能用（配置开 + 没在熔断期 + 探测通过）。"""
     if not cfg().get("enabled", True):
         return False
     with _LOCK:
@@ -128,7 +146,10 @@ def alive():
 
 
 def installed_models():
+    """本地已下载的模型名列表；服务不通返回 []。
 
+    缓存 15 秒：fast_target 每轮 ASR 都会问一次，每次都发 HTTP 太浪费。
+    """
     now = time.time()
     with _LOCK:
         if _STATE["models"] is not None and now - _STATE["models_ts"] < 15.0:
@@ -156,7 +177,7 @@ def has_model(name):
 
 
 def mark_cloud_down(seconds=60.0):
-
+    """云端 402/429/断网时由调用方打点，供上层判断"这一轮要不要直接走本地"。"""
     with _LOCK:
         _STATE["cloud_down_until"] = time.time() + float(seconds)
 
@@ -166,6 +187,7 @@ def cloud_down():
         return time.time() < _STATE["cloud_down_until"]
 
 
+# ============ 出请求 ============
 def _post(url, payload, timeout, stream):
     req = urllib.request.Request(
         url,
@@ -177,7 +199,14 @@ def _post(url, payload, timeout, stream):
 
 
 def _trim_messages(messages, cap):
+    """兜底时压缩人格提示词，把「首字 70 秒」压到十几秒。
 
+    【实测依据】完整人格 18515 字符 ≈ 7800 token，CPU 预填充 110 tok/s
+    → 首字 71.4 秒。用户等不了，所以兜底路径只保留：
+      头部 40%（硬格式规则：代码块标记、回复长度）
+      尾部 60%（人格与示例，通常写在后面）
+    中间那截多是重复强调，砍掉对"像不像她"影响最小。
+    """
     if not messages or not cap:
         return messages
     out = []
@@ -192,7 +221,11 @@ def _trim_messages(messages, cap):
 
 
 def open_local_chat(messages, stream=False, max_tokens=700, model=None):
+    """给 agent_bridge 的兜底口：返回 urllib 响应对象（OpenAI 兼容 SSE），失败返回 None。
 
+    【故意不带重试】本地是兜底，已经是云端失败之后的第二跳；
+    这里再退避等待，用户等的是"她开口"而不是"她重试"。
+    """
     if not _route("chat_fallback") or not alive():
         return None
     mdl = model or _local().get("model") or _DEFAULTS["local"]["model"]
@@ -216,7 +249,7 @@ def open_local_chat(messages, stream=False, max_tokens=700, model=None):
 
 
 def local_complete(messages, max_tokens=700, model=None, timeout=None):
-
+    """一次性非流式取文本，返回字符串；失败返回 None。"""
     resp = open_local_chat(messages, stream=False, max_tokens=max_tokens, model=model)
     if resp is None:
         return None
@@ -231,7 +264,11 @@ def local_complete(messages, max_tokens=700, model=None, timeout=None):
 
 
 def fast_target(cloud_url, cloud_key, cloud_model):
+    """快速任务（翻译/ASR纠错/说完判定）该打到哪。
 
+    返回 (url, key, model, is_local)。
+    routes.fast_tasks 关着、本地没起、或本地没这个小模型 → 原样返回云端三元组。
+    """
     if _route("fast_tasks") and alive():
         mdl = _local().get("fast_model") or _local().get("model")
         if has_model(mdl):
@@ -240,7 +277,7 @@ def fast_target(cloud_url, cloud_key, cloud_model):
 
 
 def embed(texts, timeout=6.0):
-
+    """本地向量。返回 list[list[float]]，失败返回 None（调用方降级 TF-IDF）。"""
     if not texts:
         return []
     mdl = _local().get("embed_model") or _DEFAULTS["local"]["embed_model"]
@@ -266,6 +303,7 @@ def embed(texts, timeout=6.0):
     return out
 
 
+# ============ 自检 / 测速（python brain_router.py）============
 def _bench():
     print(f"[brain_router] 服务地址 {origin()}")
     models = installed_models()

@@ -1,4 +1,19 @@
-"""omni_parser.py —— 第四层：本地界面元素检测（自绘/游戏 UI 的坐标来源）。"""
+"""omni_parser.py —— 第四层：本地界面元素检测（自绘/游戏 UI 的坐标来源）。
+
+【在感知栈里的位置】
+  L1 UIA      0ms    文字+坐标+Invoke（有无障碍的应用）
+  L2 OCR      1.5s   文字+box（rapidocr，自绘应用补位）
+  L3 GLM-4.6V 1~3s   语义理解「这是什么」（云端，免费）
+  L4 本模块   1~2s   可点元素+中心坐标（本地 ONNX/YOLO，游戏/自绘专用）
+
+【2026-12-05 用户拍板】鼠标改回「读坐标 → 直接 moveTo」，放弃拟人化向量运动。
+本模块只负责一件事：把屏幕像素变成「(x,y) 可点中心」列表，给 find_element / mouse_click 用。
+
+【模型】
+  优先 models/omniparser/ 下的 ONNX（hjc4869 移植版，CPU 可跑）；
+  次选 icon_detect YOLO（ultralytics）；都没有时返回 available()=False，
+  调用方退回 UIA/OCR，绝不假装看见了元素。
+"""
 
 from __future__ import annotations
 
@@ -6,7 +21,7 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-_BACKEND = None
+_BACKEND = None  # 惰性加载后的推理后端
 _TRIED = False
 _LAST_ERR = ""
 
@@ -45,6 +60,7 @@ def _find_model_files() -> Dict[str, str]:
         if os.path.isfile(p):
             out["detect"] = p
             break
+    # 递归再找一层（下载脚本可能放子目录）
     if "detect" not in out and os.path.isdir(root):
         for cur, _dirs, files in os.walk(root):
             for fn in files:
@@ -91,7 +107,11 @@ def _letterbox(img, new_size=640):
 
 
 def detect(image_bgr, min_score: Optional[float] = None, max_hits: int = 12) -> List[Dict[str, Any]]:
-    """检测可点 UI 元素。返回 [{"x","y","w","h","score","label"}]，x/y 为中心。"""
+    """检测可点 UI 元素。返回 [{"x","y","w","h","score","label"}]，x/y 为中心。
+
+    image_bgr: numpy BGR（mss/cv2 截图原样）。
+    找不到后端返回 []。
+    """
     _load()
     if _BACKEND is None or image_bgr is None:
         return []
@@ -148,6 +168,7 @@ def _detect_onnx(img, thr, max_hits):
     blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
     outs = sess.run(None, {_BACKEND["input"]: blob})
     pred = outs[0]
+    # YOLOv8 输出 (1, 4+nc, N) → 转 (N, 4+nc)
     if pred.ndim == 3 and pred.shape[1] < pred.shape[2]:
         pred = pred.transpose(0, 2, 1)
     pred = pred[0]
@@ -161,6 +182,7 @@ def _detect_onnx(img, thr, max_hits):
         sc = float(cls_scores[ci])
         if sc < thr:
             continue
+        # letterbox 还原
         x0 = (x - w / 2 - dx) / scale
         y0 = (y - h / 2 - dy) / scale
         x1 = (x + w / 2 - dx) / scale
@@ -208,7 +230,11 @@ def _nms(boxes, scores, iou_thr):
 
 
 def locate_text(query: str, max_hits: int = 5, hwnd=None) -> str:
-    """给 find_element 用：语义找可点元素的坐标。"""
+    """给 find_element 用：语义找可点元素的坐标。
+
+    本层是 L4，只报「检测到的元素中心」；带文字匹配时优先用 OCR 文本对齐。
+    没模型就明确说没有，绝不编造坐标。
+    """
     if not available():
         return f"L4 本地界面检测未就绪（{_LAST_ERR or 'no model'}）。请用 UIA/OCR 路径。"
     try:
@@ -218,12 +244,13 @@ def locate_text(query: str, max_hits: int = 5, hwnd=None) -> str:
         with mss.MSS() as sct:
             mon = sct.monitors[0]
             shot = np.array(sct.grab(mon))
-        img = shot[:, :, :3]
+        img = shot[:, :, :3]  # BGRA → BGR
         hits = detect(img, max_hits=max_hits)
     except Exception as e:
         return f"L4 截图/检测失败：{e}"
     if not hits:
         return "L4 没检测到可点元素。"
+    # 若 query 非空，尝试用 OCR 文本框对齐到最近的检测框
     lines = []
     for i, h in enumerate(hits):
         lines.append(f"元素{i+1} 中心({h['x']},{h['y']}) 尺寸{h['w']}x{h['h']} 置信度{h['score']}")

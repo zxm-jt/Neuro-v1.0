@@ -1,13 +1,13 @@
 fastapi
 uvicorn
-starlette
+# 【2026-10-16 踩坑记录】必须 >=7.3，低于这个版本全部 403 没声音。
+# 7.2.8 实测被微软拒：WSServerHandshakeError: 403 Invalid response status，
+# URL 里 Sec-MS-GEC-Version=1-143.0.3650.75 —— 服务端开始拒旧版 GEC。
+# 现象：后台文字正常出，但她永远不开口（预热和真实合成都 403）。
+# 升级 7.3.1 后实测恢复：中/英文声线均正常，1.8~2.3s/段。
 edge-tts>=7.3
+SpeechRecognition
 numpy
-pillow
 python-multipart
 websockets
-onnxruntime
-faster-whisper
-sherpa-onnx
-miniaudio
-av
+vosk

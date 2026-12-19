@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Neuro · 训练面板</title>
+<style>
+  /* 训练面板：80×80 网格。深色底，亮格高亮，反馈一闪即收。
+     【2026-12-04 双宿主】本页同时被聊天房 STUDY 浮层以 iframe 引用，
+     逻辑统一在 js/train-panel.js（挂 window.TrainPanel）。 */
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #14161c; color: #d7dae2;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    user-select: none; overflow: hidden;
+  }
+  #bar {
+    display: flex; gap: 8px; align-items: center;
+    padding: 8px 10px; background: #1b1e27; flex-wrap: wrap;
+    border-bottom: 1px solid #2a2e3a;
+  }
+  button {
+    background: #2a2f3d; color: #d7dae2; border: 1px solid #3a4052;
+    border-radius: 6px; padding: 5px 12px; cursor: pointer; font-size: 13px;
+  }
+  button:hover { background: #343b4d; }
+  button.on { background: #3d5a80; border-color: #5c7cb0; }
+  button.primary { background: #466a3f; border-color: #5f8a55; }
+  #stats { margin-left: auto; font-size: 12px; color: #9aa2b5; white-space: nowrap; }
+  #wrap { display: flex; flex-direction: column; align-items: center; padding: 10px; }
+  #cv {
+    background: #0e1015; border: 1px solid #2a2e3a; border-radius: 4px;
+    image-rendering: pixelated;
+  }
+  #typebox {
+    margin-top: 8px; width: 280px; padding: 6px 10px; font-size: 15px;
+    background: #1b1e27; color: #e8ebf2; border: 1px solid #3a4052; border-radius: 6px;
+    text-align: center; outline: none;
+  }
+  #msg { margin-top: 6px; height: 18px; font-size: 12px; color: #8b93a7; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button data-tp="start" class="primary">开始</button>
+  <button data-tp="stop">停止</button>
+  <button data-tp="click" class="on">左键</button>
+  <button data-tp="rclick">右键</button>
+  <button data-tp="scroll">滚动</button>
+  <button data-tp="type">打字</button>
+  <button data-tp="cam">视野: 屏幕</button>
+  <span id="stats" class="tp-stats">--</span>
+</div>
+<div id="wrap">
+  <canvas id="cv" class="tp-cv" width="640" height="640"></canvas>
+  <input id="typebox" class="tp-typebox" maxlength="1" placeholder="打字模式：点这里，按目标字母键" autocomplete="off">
+  <div id="msg" class="tp-msg"></div>
+  <div id="taste" class="tp-taste" style="margin-top:4px;font:11px/1.5 Consolas,monospace;color:#6f8f7a">尝味 · 左甜0/淡0 右甜0/淡0 滚甜0/淡0 · 悬停高亮0</div>
+</div>
+<script src="train-panel.js"></script>
+<script>
+  // 独立训练窗宿主：直接以 body 为 root 挂载共享逻辑。
+  // Bridge 自动探测 require('electron')（本窗 nodeIntegration:true）。
+  window.TrainPanel.mount(document.body, {});
+</script>
+</body>
+</html>

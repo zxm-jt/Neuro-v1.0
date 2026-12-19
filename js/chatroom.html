@@ -1,17 +1,20 @@
 <!doctype html>
 <meta charset="utf-8">
-
-
-
-
-
-
-
-
-
-
-<style>  * { box-sizing: border-box; margin:0; padding:0; }
-
+<link rel="stylesheet" href="../css/chatroom-theme.css">
+<!-- 【2026-11-07 聊天房壁纸 v2 —— 六板块布局】
+  需求：整个页面分为六个板块（2 行 × 3 列）
+    左上（row1 col1）：留空，后续部署
+    左下（row2 col1）：对话流（收窄、左对齐）
+    中央四大块（row1 col2 / row1 col3 / row2 col2 / row2 col3）：PowerShell 终端
+       —— 从后台窗口（console.html）集成的「输入代码」功能，主进程共享同一 shell
+  顶栏：NEURO 字标 + 动态时钟 + 状态条 + 人格输入 + CLOSE NEURO（横跨全宽）
+  零依赖：数据主进程定时注入，document.title 当信令通道（humanity / close）
+  终端：preload 暴露 window.__neuroTerm（与后台窗口同一份 console-preload.js）
+-->
+<style>
+  * { box-sizing: border-box; margin:0; padding:0; }
+  /* 【2026-11-07 隐藏滑块】用户要求"聊天房滑块改成隐藏"：
+     滚动条完全不可见，但滚轮/触摸/键盘滚动功能保留。 */
   ::-webkit-scrollbar { width:0; height:0; display:none; }
   ::-webkit-scrollbar-track { background:transparent; }
   ::-webkit-scrollbar-thumb { background:transparent; border:none; }
@@ -19,13 +22,18 @@
   html, body { height:100%; overflow:hidden; background:#0d1212; color:#8a9a9a;
     font:12px/1.6 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
     letter-spacing:.4px; }
-
+  /* 背景：墨绿青灰渐变 + 星点 + 顶部靛蓝能量线（还原壁纸质感） */
   body { background:
       radial-gradient(1200px 600px at 80% -10%, rgba(63,83,142,.14), transparent 60%),
       radial-gradient(900px 500px at 10% 110%, rgba(67,81,81,.35), transparent 60%),
       linear-gradient(180deg, #0e1414, #0a0f0f 70%, #0c1113);
     position:relative; display:flex; flex-direction:column; }
-
+  /* 【2026-11-07 背景图】可选：叠加一张图片当背景。
+     修复三问题（2026-11-07 晚）：
+       ① 壁纸挡住背景 → opacity .3 → .13（13% 淡染，底色渐变重新主导）
+       ② 比例失真     → background-size cover → contain（保持原比例，不拉伸不裁切）
+       ③ 缩放太大     → contain 保证整图完整显示，最大不超过窗口，不再放大铺满
+     效果：图片居中完整显示，四周留出底色渐变，颜色互相融合不互相覆盖。 */
   #bgimg { position:fixed; inset:0; z-index:0; pointer-events:none;
     background-size:contain; background-position:center;
     background-repeat:no-repeat; opacity:.13; filter:saturate(.85) brightness(1.05); }
@@ -38,11 +46,12 @@
       radial-gradient(1.2px 1.2px at 55% 90%, rgba(63,83,142,.35) 50%, transparent 51%),
       radial-gradient(1px 1px at 92% 80%, rgba(154,168,200,.2) 50%, transparent 51%);
   }
-
+  /* 顶部靛蓝能量线 */
   body::after { content:""; position:fixed; top:0; left:0; right:0; height:2px; z-index:1;
     background:linear-gradient(90deg, transparent, #3f538e 30%, #6a7fc0 50%, #3f538e 70%, transparent);
     opacity:.8; box-shadow:0 0 12px rgba(63,83,142,.5); }
 
+  /* —— 顶栏：大标题 + 动态时钟 + 状态条 + 人格/CLOSE —— */
   header { position:relative; z-index:2; padding:14px 24px 10px;
     display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
   .brand { display:flex; flex-direction:column; gap:2px; }
@@ -65,6 +74,7 @@
   .tag { color:#5a6a8a; } .val { color:#8a9a9a; }
   .sep { width:1px; height:12px; background:rgba(67,81,81,.35); }
 
+  /* —— 人格输入 + CLOSE（顶栏下方一条，横跨全宽）—— */
   .roombar { position:relative; z-index:2; display:flex; align-items:center;
     justify-content:space-between; gap:12px; padding:6px 24px; }
   .persona { display:flex; align-items:center; gap:8px; }
@@ -83,16 +93,25 @@
   button.ctl:hover { color:#9aa8c8; }
   button.close { color:#8a6868; }
   button.close:hover { color:#b08080; }
-
+  /* 【2026-11-07 背景图】BG 按钮：换背景图 / 恢复纯色背景 */
   button.bgbtn { color:#4a5a5a; background:transparent; border:none;
     padding:5px 10px; cursor:pointer; letter-spacing:1.5px; font-size:10px; }
   button.bgbtn:hover { color:#8898b8; }
-
+  /* 【2026-11-07 去亮化】CLOSE NEURO 与 BG PICK/BG NONE 同款：无边框无背景，只有字体。
+     输入框调暗（背景 .25、边框 .25、文字 #5a6a7a），并隐藏 number 输入框的上下箭头
+     （spinner 会让人误以为是滑块、亮度也偏高）。 */
   button.close, button.close:active { background:transparent; border:none;
     box-shadow:none; outline:none; font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
     padding:5px 10px; letter-spacing:1.5px; }
   button.close:hover { box-shadow:none; }
+  /* 【2026-12-18】快捷键提示样式（现挂在 MOUSE 按钮后） */
+  button .kbd { margin-left:8px; font-size:9px; letter-spacing:1px; opacity:.62; }
 
+  /* =====================================================================
+     【2026-11-14 隐藏模式】点 HIDE 后：只留左下对话框，背景图 100% 不透明。
+     整体仍沿用墨绿青灰暗色系，不引入新的高亮色。
+     ===================================================================== */
+  /* HIDE/SHOW 按钮 —— 原与 .ctl/.bgbtn 同款顶部纯文字；2026-11-15 移到右下角 */
   button.hide { font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
     color:#5a6a8a; background:rgba(10,15,15,.66); border:1px solid rgba(67,81,81,.35);
     padding:7px 14px; cursor:pointer; letter-spacing:1.5px; border-radius:3px;
@@ -100,19 +119,27 @@
     box-shadow:0 0 10px rgba(0,0,0,.3); }
   button.hide:hover { color:#9aa8c8; border-color:rgba(63,83,142,.5); background:rgba(14,20,26,.78); }
   button.hide.on { color:#9aa8c8; border-color:rgba(63,83,142,.55); }
-
+  /* 隐藏态：收起顶栏、状态条、persona、bgwrap 里其它按钮、roombar 整体、文件树、终端。
+     HIDE 按钮已独立 fixed 到右下角（2026-11-15），隐藏态下自动留在原地（SHOW）。 */
   body.hidden-mode header,
   body.hidden-mode .statusbar,
   body.hidden-mode .roombar,
   body.hidden-mode .slot-fs,
   body.hidden-mode .term { display:none; }
-
+  /* 隐藏态：stage 让出全宽给左下对话框（对话框贴左下角） */
+  /* 【2026-11-21 隐藏态重设计】用户要求：隐藏后对话框背景也隐藏（只显示文字）、
+     整个框拉得更小、贴左下角。实现：slot-chat 去 .panel 底/边框（inherit 到透明），
+     cap/xlateresult 也藏掉（隐藏态只留纯文字）；容器 fixed 贴左下、宽高收紧；
+     hover 时淡淡补一层底色，让文字在任何背景上都能读，又不常驻显示。 */
   body.hidden-mode .stage { grid-template-columns:1fr; grid-template-rows:1fr;
     margin:0; position:fixed; left:18px; bottom:18px; width:auto; height:auto;
     min-width:240px; max-width:420px; max-height:34vh; }
   body.hidden-mode .slot-chat { grid-column:1; grid-row:1; height:auto; min-height:0;
     background:transparent; border-color:transparent; }
-
+  /* 【2026-11-29】隐藏态：标题栏文字藏掉，但「译 / 原文」按钮【必须留着】。
+     旧代码把整个 .cap display:none，用户点 HIDE 后翻译功能就找不到了。
+     现在：字号归零（"Conversation" 不显示），按钮本体保留，常驻 55% 不透明，
+     鼠标进对话框变亮 —— 既不吃视线，也不会丢功能。 */
   body.hidden-mode .slot-chat .cap {
     display:flex; align-items:center; justify-content:flex-end; gap:6px;
     padding:0 2px 2px 0; margin:0;
@@ -129,30 +156,79 @@
     background:rgba(10,15,15,.42); border:1px solid rgba(67,81,81,.22);
   }
   body.hidden-mode .slot-chat .cap button.xlate:hover { color:#9aa8c8; }
-
+  /* 隐藏态：翻译结果条也保留（内联 display:none 仍然优先，未翻译时不占位） */
   body.hidden-mode .slot-chat .xlateresult {
     background:transparent; border-bottom:none; padding:2px 2px 4px 0;
   }
-
+  /* 隐藏态：chatbody 裁掉内边距，文字紧贴角落 */
   body.hidden-mode .chatbody { padding:2px 6px 4px 0; }
-
+  /* 【2026-11-29】隐藏态的对话框【永远】全透明。
+     旧版这里有一条 :hover 补底色 rgba(8,12,12,.55)，鼠标一滑过背景就冒出来，
+     与"隐藏背景只留文字"的初衷冲突 —— 已删。
+     文字可读性改由 .chatbody .msg 的柔和投影保证（下面那条）。 */
+  /* 隐藏态：文字加一点柔和投影，浅色背景上仍可读 */
   body.hidden-mode .chatbody .msg { text-shadow:0 1px 3px rgba(0,0,0,.75); }
-
+  /* 隐藏态：exitlog 若被触发，同样保持无底色 */
   body.hidden-mode .exitbody { background:transparent; }
-
+  /* 隐藏态：背景图 100% 不透明、居中完整显示 */
   body.hidden-mode #bgimg { opacity:1; filter:saturate(.95) brightness(1.0); }
 
-  button.xlate { margin-left:auto; font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
-    color:#5a6a8a; background:none; border:none; padding:2px 6px; cursor:pointer; letter-spacing:1.5px; }
+  /* =====================================================================
+     【2026-11-14 翻译按钮】对话框标题栏旁的小按钮：复制当前文字供翻译。
+     ===================================================================== */
+  /* 【2026-12-13 修 —— "挤成一坨"】之前 译/ORIG 两个按钮都带 margin-left:auto，
+     弹性空白被两个 auto 平分 → 译 被顶到行中间、ORIG/MIC 贴右缘，
+     标题行看起来又散又挤。现在：标题独占左侧弹性区（margin-right:auto，
+     过长自动截断省略），按钮组整体靠右、由 .cap 的 gap:10px 统一间距。 */
+  button.xlate { font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
+    color:#5a6a8a; background:none; border:none; padding:2px 6px; cursor:pointer; letter-spacing:1.5px;
+    white-space:nowrap; flex:none; }
   button.xlate:hover { color:#9aa8c8; }
   button.xlate.copied { color:#6a9a7a; }
-
+  /* =====================================================================
+     【2026-12-12 录音开关】坐在"Conversation"标题栏最右 = 字幕正上方。
+     沿用本窗口的语言：10px 等宽大写 + 2px 字距 + 发丝级边框；
+     状态交给一颗 LED 点（不抢字、不用色块，和整套钢蓝/墨绿呼应）。
+     ON  = 青绿呼吸灯（她正在听）；
+     OFF = 暗红熄灭 + 文字划线（一眼确认"麦克风真的关了"）。
+     ===================================================================== */
+  /* 【2026-12-12 二次收敛】和「译 / 原文】同一套排版：无边框、无底色、
+     10px 等宽字样、1.5px 字距、2px 6px 内边距。
+     之前那版带 1px 边框 + 999px 圆角 + 9px 横向内边距 + 2px 字距，
+     在标题栏里明显比旁边的文字重，把「译 / 原文」挤到换行去了。 */
+  /* 【2026-12-12 三次收敛】与「译 / 原文」完全同一套排版与颜色：
+     同色 #5a6a8a、同 hover、无边框无底色。状态不再换色（青绿/暗红
+     在标题栏里太跳），只保留 OFF 时的划线 + 半透明 —— 既一眼可辨，
+     又不打断标题栏的颜色秩序。
+     【不放 LED 点】用户明确不要；【文字只写 MIC】ON/OFF 两个词太宽，
+     会把「原文」挤成竖排 —— 宽度让位，状态交给划线与透明度。
+     flex:none + nowrap：标题栏再挤也绝不牺牲「译/原文」的横向排布。 */
+  button.micbtn { margin-left:4px; flex:none; white-space:nowrap;
+    display:inline-flex; align-items:center;
+    font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
+    color:#5a6a8a; background:none; border:none; padding:2px 4px 2px 2px;
+    cursor:pointer; letter-spacing:1.5px;
+    transition:color .18s ease, opacity .18s ease; }
+  button.micbtn:hover { color:#9aa8c8; }
+  button.micbtn.off { opacity:.55; }
+  button.micbtn.off .lbl { text-decoration:line-through;
+    text-decoration-color:rgba(190,110,110,.6); }
+  /* 隐藏态：和「译/原文」同进退（常驻 55%，鼠标进对话区变亮） */
+  body.hidden-mode .slot-chat .cap button.micbtn {
+    font-size:9px; letter-spacing:1.5px; padding:1px 3px 1px 2px;
+  }
+  /* 【2026-11-14 翻译结果条】显示在对话框标题栏下方，译文/原文切换 */
   .xlateresult { flex:none; padding:6px 12px; font:11px/1.55 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
     color:#aab8d8; background:rgba(14,20,26,.55); border-bottom:1px solid rgba(67,81,81,.2);
     white-space:pre-wrap; word-break:break-word; max-height:140px; overflow-y:auto; }
   .xlateresult .xlate-lbl { font-size:9px; color:#4a5a5a; letter-spacing:1.5px;
     text-transform:uppercase; margin-right:6px; }
 
+  /* =====================================================================
+     【2026-11-14 无边框自绘标题栏】frameless 窗口顶部 hover 才显示的自绘标题栏。
+     平时完全隐藏（上移 + 透明 + 不拦截鼠标）；鼠标滑到顶部 44px 热区才浮现，
+     提供拖动 + 最小化 + 关闭。风格与整体墨绿青灰一致。
+     ===================================================================== */
   #titlebar { position:fixed; top:0; left:0; right:0; height:34px; z-index:10;
     display:flex; align-items:center; justify-content:space-between;
     background:linear-gradient(180deg, rgba(14,20,20,.96), rgba(10,15,15,.85));
@@ -171,10 +247,12 @@
     letter-spacing:0; }
   #titlebar .winctl button:hover { background:rgba(63,83,142,.18); color:#9aa8c8; }
   #titlebar .winctl button.wclose:hover { background:rgba(160,80,80,.28); color:#c08080; }
-
+  /* 顶部热区提示条：仅作视觉提示，不拦截鼠标（真实显示逻辑走 JS mousemove） */
   #titlehot { position:fixed; top:0; left:0; right:0; height:28px; z-index:11;
     pointer-events:none; }
 
+
+  /* —— 六板块主区：2 行 × 3 列 —— */
   .stage { position:relative; z-index:2; flex:1; min-height:0; margin:0 14px 14px;
     display:grid; grid-template-columns: 250px 1.6fr 1.6fr; grid-template-rows: 1.1fr 1fr;
     gap:10px; }
@@ -183,8 +261,16 @@
   .panel .cap { padding:6px 14px; color:#5a6a8a; font-size:10px; letter-spacing:3px;
     text-transform:uppercase; display:flex; align-items:center; gap:10px;
     border-bottom:1px solid rgba(67,81,81,.15); flex:none; }
+  /* 【2026-12-13】标题文字独占弹性区：贴左、按钮组贴右、再窄也不互相挤压 */
+  .panel .cap .cap-ttl { flex:none; margin-right:auto; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; max-width:calc(100% - 140px); }
   .panel .cap::before { content:""; width:14px; height:1px; background:#3f538e; opacity:.5; }
 
+  /* 左上：文件管理面板（VSCode 式文件树） */
+  /* 【2026-11-07 修 —— 目录太多挤掉对话】slot-fs 是 grid 子项里唯一没设
+     min-height:0 的：目录一多，fsbody 内容把格子撑高 → grid 第 1 行被顶开、
+     第 2 行的对话流被挤出视口，且内部滚动跟着失效。
+     补 min-height:0 后 fsbody 老老实实在格子内部滚动，目录再多也不挤对话。 */
   .slot-fs { grid-column:1; grid-row:1; min-height:0; min-width:0; display:flex; flex-direction:column;
     border:1px solid rgba(67,81,81,.18); border-radius:3px; background:rgba(10,14,14,.35); }
   .fshead { display:flex; align-items:center; gap:6px; padding:4px 8px;
@@ -207,13 +293,15 @@
   .fsrow.dir { color:#8898b8; }
   .fsrow .fs-ic { flex:none; width:14px; text-align:center; color:#4a5a5a; }
   .fsrow.dir .fs-ic { color:#6a7fc0; }
-
+  /* 【2026-11-08 面板宽度定死】目录名/文件名超出面板宽度时省略号截断，
+     不再把 grid 列撑宽。完整文字通过悬停浮层展示（title 属性）。 */
   .fsrow .fs-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .fsrow .fs-del { margin-left:auto; flex:none; color:#6a4a4a; display:none;
     font-size:9px; padding:0 3px; }
   .fsrow:hover .fs-del { display:inline; }
   .fsrow .fs-del:hover { color:#b08080; }
-
+  /* 【2026-11-14 内部文件预览】点文本文件在聊天房内查看，不弹系统程序。
+     预览面板嵌在文件树下方，点文件后展开；风格与整体墨绿青灰一致。 */
   .fspreview { flex:none; max-height:40%; min-height:0; display:none;
     flex-direction:column; border-top:1px solid rgba(67,81,81,.25);
     background:rgba(8,12,12,.5); }
@@ -230,11 +318,13 @@
   .fspreview .fsview.err { color:#b08080; }
   .fsroot-lbl { padding:3px 6px 0; font-size:9px; color:#3a4a4a; letter-spacing:1px; }
 
+  /* 左下：对话流（收窄、左对齐） */
   .slot-chat { grid-column:1; grid-row:2; }
   .chatbody { flex:1; overflow-y:auto; padding:6px 10px 12px; white-space:pre-wrap;
     word-break:break-word; user-select:text; -webkit-user-select:text;
     scrollbar-width:none; scrollbar-color:transparent transparent; }
-
+  /* 【2026-11-08 退出显性输出】退出流程层：覆盖对话区，琥珀金等宽字。
+     只在有播报时由 __render 打开 display:block，平时完全不占位。 */
   .exitbody { display:none; position:absolute; inset:30px 0 0 0; z-index:5;
     overflow-y:auto; padding:10px 12px; white-space:pre-wrap; word-break:break-word;
     background:rgba(8,12,12,.96); color:#c9a227;
@@ -244,12 +334,16 @@
   .chatbody ::selection, .chatbody::selection { background:#2a3a5a; color:#dce8f0; }
   .msg { padding:1px 8px 1px 2px; margin:1px 0; border-left:2px solid transparent;
     font-size:10.5px; line-height:1.45; letter-spacing:.4px; }
-
+  /* 用户消息：原版 lineClass 返回 'cmd'，开源版返回 'user' ——
+     两套类名都认，日志前缀换了也不会让用户行掉色。 */
   .msg.cmd, .msg.user { border-left-color:#3f538e; color:#a8b4cc; }
   .msg.neuro { border-left-color:#3a4a4a; color:#7a8a8a; }
-
+  /* 未播到的台词：只占一行高度，无任何文字（等语音播到才逐词出现） */
   .msg.neuro.hold { opacity:.18; border-left-color:#232f2f; }
-
+  /* 【2026-12-05 打断后完整显示】被说断的台词：
+     unsaid —— 整行都没说出口（斜体 + 暗色 + 左侧虚线边）
+     partial —— 这行只说了一半（整行照常显示，但用暖色左边框提示"后半截没说完"）
+     文字【照常完整显示】—— 用户要看到完整内容，样式只做"我没听到这截"的提示。 */
   .msg.neuro.unsaid { color:#5c6675; font-style:italic; border-left-color:#3a3a4a;
                       border-left-style:dashed; }
   .msg.neuro.partial { color:#8a8270; border-left-color:#6a5a3a; }
@@ -258,6 +352,7 @@
   .msg.vision { border-left-color:#3f538e; color:#6a7ab0; }
   .msg.err { border-left-color:#a05050; color:#b08080; }
 
+  /* 中央四大块：终端（2×2） */
   .term { grid-column:2 / 4; grid-row:1 / 3; }
   .termbox { flex:1; display:flex; flex-direction:column; min-height:0; }
   #termout { flex:1; overflow-y:auto; padding:10px 16px 16px; white-space:pre-wrap;
@@ -275,61 +370,78 @@
   #termline { flex:1; background:none; border:none; outline:none; color:#8898b8;
     font-family:Consolas,"Cascadia Mono","Noto Sans SC","Microsoft YaHei",monospace; font-size:12.5px; }
   #termline::placeholder { color:#3a4a4a; }
-
+  /* 【2026-11-08 C++ 输入面板】用户要求：写 C++ 代码不在底部操作栏输入，
+     而是在上方的面板输入。CPP 模式时源码编辑器显示在 termout 上方，PS 模式隐藏。 */
+  /* 【2026-11-08 C++ 面板放大】flex 从 1.15 提到 1.7：C++ 模式源码区占满模块，
+     输出区被压到下方窄条。用户还可拖分隔条手动调。 */
   #cppeditor { display:none; flex:1.7; min-height:0; resize:none; border:none; outline:none;
     padding:10px 16px; background:rgba(8,12,12,.55); color:#9ab8c8; caret-color:#b8c4e0;
     font-family:Consolas,"Cascadia Mono","Noto Sans SC","Microsoft YaHei",monospace;
     font-size:12.5px; line-height:1.7; white-space:pre; overflow:auto;
     scrollbar-width:none; scrollbar-color:transparent transparent; }
   #cppeditor.on { display:block; }
-
+  /* 【2026-11-08 视觉检查】cpp_visual_inspect 时短暂描边，方便她在截图里认出代码区 */
   #cppeditor.cppflash { box-shadow: inset 0 0 0 2px rgba(106,190,160,.55); }
   #cppeditor::placeholder { color:#3a4a4a; }
-
+  /* 【2026-11-08 可拖动分隔条】拖动它调整 C++ 编辑区与输出区的高度。
+     向上拖 = 编辑区变矮（盖住代码），向下拖 = 编辑区变高、直到底部。 */
   #dragbar { display:none; flex:none; height:6px; cursor:ns-resize;
     background:rgba(63,83,142,.22); border-top:1px solid rgba(63,83,142,.35);
     border-bottom:1px solid rgba(63,83,142,.35); }
   #dragbar.on { display:block; }
   #dragbar:hover { background:rgba(106,127,192,.45); }
-
+  /* 【2026-11-07 v5 降亮度】RUN / DEBUG 改成与 CLEAR 同款：无边框、无背景、
+     9px 暗灰纯文字，只有悬停才提亮。旧版亮绿/亮蓝 + 发光太抢眼。 */
   .runbar { display:none; margin-left:auto; align-items:center; gap:2px; }
   .runbar.on { display:inline-flex; }
   .runbtn { margin-left:0; font:9px/1.2 "Bahnschrift",Consolas,sans-serif;
     font-weight:500; color:#4a5a5a; background:none; border:none;
     padding:1px 8px; cursor:pointer; letter-spacing:1px; }
   .runbtn:hover { color:#8a9ab8; }
-
+  /* CLEAR 紧贴 RUN/DEBUG 按钮组（runbar 已用 margin-left:auto 把整组推到右边） */
   #termclear { margin-left:0; }
   .capbtn { margin-left:auto; font:9px/1.2 "Bahnschrift",Consolas,sans-serif;
     color:#4a5a5a; background:none; border:none; padding:1px 8px;
     cursor:pointer; letter-spacing:1px; }
   .capbtn:hover { color:#8a9ab8; }
-
+  /* 【2026-11-07 C++ 编译模式】模式切换按钮：PS / CPP 高亮态 */
   .modebtn { font:9px/1.2 "Bahnschrift",Consolas,sans-serif; color:#4a5a5a;
     background:none; border:1px solid rgba(67,81,81,.25); padding:2px 8px;
     cursor:pointer; letter-spacing:1px; border-radius:2px; margin-left:8px; }
   .modebtn:hover { color:#8a9ab8; border-color:#3f538e; }
   .modebtn.on { color:#9aa8c8; border-color:#3f538e; box-shadow:inset 0 0 6px rgba(63,83,142,.15); }
   .modehint { font-size:9px; color:#3a4a4a; letter-spacing:1px; }
-
+  /* 【2026-11-07 逐词打字机】正在逐词揭示的台词。
+     【2026-11-29 修 —— "同一句话前后颜色不一致"】
+     旧值 #b8c4e0（亮蓝紫），而说完之后落地成 .msg.neuro 的 #7a8a8a（灰）。
+     同一句台词在两秒里换了两种色相，用户看到的就是"翻译前后颜色不一样"：
+     点「译」触发的 repaint 恰好会把它从 typing 切成 full（或反之），
+     颜色跟着跳。台词颜色是身份标识，不该随播放状态变化 ——
+     现在统一成 neuro 的灰，状态只靠右下角的 ▍ 光标区分。 */
   .msg.neuro .typing { color:#7a8a8a; }
   .msg.neuro .typing::after { content:"▍"; color:#3f538e; animation:blink 1s step-end infinite; }
   @keyframes blink { 0%,100% { opacity:1 } 50% { opacity:0 } }
+
 </style>
 
-
-<style>  #brainbtn { font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
+<!-- 【2026-11-21 实时放电图】可隐藏的脑活动面板：raster + 群体活动读数 -->
+<style>
+  /* 触发按钮：和 PERSONA / BG 同排，默认不显眼 */
+  #brainbtn { font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
     letter-spacing:1.5px; color:#4a5a5a; background:transparent; border:none;
     padding:5px 10px; cursor:pointer; }
   #brainbtn:hover { color:#8898b8; }
   #brainbtn.on { color:#a8c8ff; }
   #agent-cursor-btn.off { color:#a05a5a; }
 
+  /* 面板：浮在左侧文件树与对话流之间，默认隐藏 */
   .brainviz {
     position:fixed; left:60%; top:40%; width:340px; margin-left:-170px; margin-top:-170px;
     background:rgba(8,10,14,.92); border:1px solid rgba(63,83,142,.45);
     border-radius:4px; z-index:1200; display:none;
-
+    /* 【2026-11-29】去掉了 backdrop-filter:blur(4px)。
+       背景本来就不透明度 .92，模糊几乎看不出来，但每帧 WebGL 内容都要
+       重新参与一次背景模糊采样 —— 这是"一开 3D 就更卡"的隐藏大头。 */
     box-shadow:0 8px 24px rgba(0,0,0,.5);
   }
   .brainviz.on { display:block; }
@@ -354,18 +466,91 @@
   .brainviz .bf b { color:#8fa8d8; font-weight:500; }
   .brainviz .bf .off { color:#7a4a4a; }
 
+  /* 【2026-12-04 STUDY 训练面板】roombar 按钮 + 浮层（点击模式/打字模式两个界面，
+     与独立训练窗 js/train-panel.html 共用 js/train-panel.js）。× 关闭（停训停轮询）。 */
+  #studybtn { font:10px/1.4 "Bahnschrift","Noto Sans SC","Microsoft YaHei",Consolas,sans-serif;
+    letter-spacing:1.5px; color:#4a5a5a; background:transparent; border:none;
+    padding:5px 10px; cursor:pointer; }
+  #studybtn:hover { color:#8898b8; }
+  #studybtn.on { color:#a8c8ff; }
+  .studyviz {
+    position:fixed; left:56%; top:30%; width:502px;
+    background:rgba(8,10,14,.92); border:1px solid rgba(63,83,142,.45);
+    border-radius:4px; z-index:1200; display:none;
+    box-shadow:0 8px 24px rgba(0,0,0,.5);
+  }
+  .studyviz.on { display:block; }
+  .studyviz .bh { display:flex; align-items:center; gap:6px;
+    padding:5px 8px; border-bottom:1px solid rgba(63,83,142,.3);
+    font:9px/1.4 "Bahnschrift",Consolas,sans-serif; color:#7a8aa8; letter-spacing:1px;
+    cursor:move; user-select:none; -webkit-user-select:none; touch-action:none; }
+  .studyviz .bh .sp { margin-left:auto; color:#5a6a8a; }
+  .studyviz .bh .x { background:none; border:none; color:#4a5a5a; cursor:pointer;
+    font-size:11px; padding:0 2px; }
+  .studyviz .bh .x:hover { color:#b08080; }
+  .studyviz .sbar { display:flex; gap:6px; align-items:center; flex-wrap:wrap;
+    padding:6px 8px; border-bottom:1px solid rgba(63,83,142,.2); }
+  .studyviz .sbar button {
+    background:#2a2f3d; color:#aab4c8; border:1px solid rgba(63,83,142,.35);
+    border-radius:3px; padding:3px 10px; cursor:pointer;
+    font:10px/1.4 "Bahnschrift","Noto Sans SC",sans-serif; }
+  .studyviz .sbar button:hover { background:#343b4d; }
+  .studyviz .sbar button.on { background:#3d5a80; border-color:#5c7cb0; color:#dce4f2; }
+  .studyviz .sbar button.primary { background:#466a3f; border-color:#5f8a55; color:#d7dae2; }
+  .studyviz .sbar .tp-stats { margin-left:auto; font:9px/1.4 Consolas,monospace; color:#5f6f8f;
+    white-space:nowrap; }
+  .studyviz .swrap { display:flex; flex-direction:column; align-items:center; padding:8px 10px 10px; }
+  .studyviz .tp-cv { background:#0e1015; border:1px solid rgba(63,83,142,.3); border-radius:3px;
+    image-rendering:pixelated; }
+  .studyviz .tp-typebox { margin-top:6px; width:240px; padding:4px 8px; font-size:14px;
+    background:#1b1e27; color:#e8ebf2; border:1px solid rgba(63,83,142,.4); border-radius:5px;
+    text-align:center; outline:none; }
+  .studyviz .tp-typebox:focus { border-color:#3f538e; }
+  .studyviz .tp-msg { margin-top:4px; height:16px; font:10px/1.4 Consolas,monospace; color:#8b93a7; }
+  .studyviz .tp-taste { margin-top:2px; font:9px/1.5 Consolas,monospace; color:#6f8f7a;
+    white-space:nowrap; }
+  /* 两个界面：点击模式只留网格；打字模式多出目标字母输入框 */
+  .studyviz.mode-type .tp-typebox { display:block; }
+  .studyviz:not(.mode-type) .tp-typebox { display:none; }
 </style>
 
 
 <div id="bgimg"></div>
 
+<!-- 【2026-12-18 少女主题装饰层】只在 html[data-theme="sakura"] 显示：
+     粉云 / 闪星 / 底部白波浪 / 右侧立绘 / 手写批注 / Live 徽章。
+     纯 CSS 装饰 + 一张本地立绘，pointer-events:none，不影响任何点击。 -->
+<div class="sakura-deco" aria-hidden="true">
+  <div class="sk-blob sk-b1"></div>
+  <div class="sk-blob sk-b2"></div>
+  <div class="sk-blob sk-b3"></div>
+  <div class="sk-blob sk-b4"></div>
+  <div class="sk-dots"></div>
+  <span class="sk-sp sk-s1">✦</span>
+  <span class="sk-sp sk-s2">✧</span>
+  <span class="sk-sp sk-s3">✦</span>
+  <span class="sk-sp sk-s4">⋆</span>
+  <span class="sk-sp sk-s5">✦</span>
+  <span class="sk-sp sk-s6">✧</span>
+  <svg class="sk-wave" viewBox="0 0 1440 190" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0,128 C130,66 250,170 392,112 C530,58 646,158 802,104 C956,54 1086,148 1226,100 C1326,68 1392,92 1440,72 L1440,190 L0,190 Z" fill="#fff8fc" fill-opacity="0.95"></path>
+    <path d="M0,152 C140,108 260,178 420,140 C580,100 700,170 860,132 C1010,96 1140,160 1280,126 C1350,110 1400,116 1440,104 L1440,190 L0,190 Z" fill="#ffffff" fill-opacity="0.92"></path>
+  </svg>
+  <div class="sk-hand">Tracing · on a new chat network ♡</div>
+  <div class="sk-live">Live <span>♡</span></div>
+</div>
+<!-- 【2026-12-18 少女风立绘】独立于 .sakura-deco 叠层之外：
+     叠层是 z-index 独立层叠上下文，立绘放里面 mix-blend-mode:multiply 无法和页面
+     粉色底混色（白底会露成明显方框）。移出后与 body 底色相乘，白底融进粉云。 -->
+<div class="sakura-girl" aria-hidden="true"></div>
 
+<!-- 【2026-11-14 无边框自绘标题栏】frameless 窗口 hover 顶部才显示 -->
 <div id="titlehot"></div>
 <div id="titlebar">
   <div class="ttl"><b>NEURO</b> · Chat Room</div>
   <div class="winctl">
-    <button id="winmin" title="最小化">─</button>
-    <button id="winclose" class="wclose" title="关闭">×</button>
+    <button id="winmin">─</button>
+    <button id="winclose" class="wclose">×</button>
   </div>
 </div>
 
@@ -392,50 +577,58 @@
 </div>
 
 <div class="roombar">
-  
+  <!-- 【2026-11-07 去解释】悬停不再弹任何文字解释（title 属性全部移除） -->
   <div class="persona">
     <span class="lbl">PERSONA</span>
     <input id="persona" type="number" min="0" max="1" step="0.05" value="0.85">
     <button class="ctl" id="persona-set">SET</button>
   </div>
   <div class="bgwrap">
-    <button id="brainbtn" title="显示/隐藏她的脑放电">BRAIN</button>
-    <button class="bgbtn" id="agent-cursor-btn" title="开关 Neuro 的鼠标键盘（Ctrl+Shift+M）">MOUSE: ON</button>
+    <button class="themebtn" id="themebtn" type="button"><span class="tb-ic">✦</span><span class="tb-lbl">THEME · DARK</span></button>
+    <button id="studybtn">STUDY</button>
+    <button class="bgbtn" id="agent-cursor-btn"><span class="mc-lbl">MOUSE: ON</span><span class="kbd">/ win+esc</span></button>
     <button class="bgbtn" id="bgpick">BG PICK</button>
     <button class="bgbtn" id="bgclear">BG NONE</button>
     <button class="close" id="close">CLOSE NEURO</button>
   </div>
 </div>
 
+<!-- 【2026-11-15 隐藏/显示按钮移到右下角】原来是 .bgwrap 里顶部的 HIDE 按钮，
+     与无边框标题栏 hover 出来的关闭叉（×）距离太近、易误触/点不到。
+     现移出顶栏，作为独立 fixed 按钮固定在窗口右下角，隐藏态也留在原地（SHOW）。 -->
+<button class="hide" id="hide">HIDE</button>
 
+<!-- 【2026-11-21】实时 3D 全脑放电（默认隐藏，按 BRAIN 打开；关掉就停止轮询与渲染） -->
 
-
-<button class="hide" id="hide" title="隐藏/显示">HIDE</button>
-
-
-<div class="brainviz" id="brainviz">
-  <div class="bh">
-    <span>FLY BRAIN · 3D SPIKES</span>
-    <span class="sp" id="brainstate">--</span>
-    <button class="x" id="brainviz-close" title="关闭">×</button>
+<!-- 【2026-12-18 恢复 STUDY 训练/学习面板浮层】之前一次改版把这段 DOM 删掉了，
+     JS 仍在找 #studyviz → 点 STUDY 没反应。这里补回并加上新能力：
+     左键 / 右键 / 滚动 / 打字 四种学习模式 + 下方"尝味"行（真实桌面操作后果）。 -->
+<div class="studyviz" id="studyviz">
+  <div class="bh" id="studyviz-head">
+    <span>TRAIN · 学习面板</span>
+    <span class="sp" id="studyviz-state">--</span>
+    <button class="x" id="studyviz-close">×</button>
   </div>
-  <canvas id="brain3d" width="340" height="280"></canvas>
-  <div class="bf">
-    <span>spont <b id="bv-spont">--</b></span>
-    <span>kc <b id="bv-kc">--</b></span>
-    <span>mbon <b id="bv-mbon">--</b></span>
-    <span>hz <b id="bv-hz">--</b></span>
+  <div class="sbar">
+    <button data-tp="start" class="primary">开始</button>
+    <button data-tp="stop">停止</button>
+    <button data-tp="click" class="on">左键</button>
+    <button data-tp="rclick">右键</button>
+    <button data-tp="scroll">滚动</button>
+    <button data-tp="type">打字</button>
+    <button data-tp="cam">视野: 屏幕</button>
+    <span class="tp-stats">--</span>
   </div>
-  <div class="bresize" id="brainviz-resize"></div>
+  <div class="swrap">
+    <canvas class="tp-cv" width="460" height="460"></canvas>
+    <input class="tp-typebox" maxlength="1" placeholder="打字模式：点这里，按目标字母键" autocomplete="off">
+    <div class="tp-msg"></div>
+    <div class="tp-taste">尝味 · 左甜0/淡0 右甜0/淡0 滚甜0/淡0 · 悬停高亮0</div>
+  </div>
 </div>
 
-
-
-
-
-
 <div class="stage">
-  
+  <!-- 板块① 左上：文件管理（VSCode 式文件树） -->
   <div class="slot-fs">
     <div class="fshead">
       <span class="fs-path" id="fspath">--</span>
@@ -446,7 +639,7 @@
       <button class="fsbtn" id="fsnew">+</button>
     </div>
     <div class="fsbody" id="fsbody"></div>
-    
+    <!-- 【2026-11-14 内部文件预览】点文本文件在聊天房内查看，不弹系统程序 -->
     <div class="fspreview" id="fspreview">
       <div class="fshead">
         <span class="fs-path" id="fspreview-path">--</span>
@@ -456,44 +649,105 @@
     </div>
   </div>
 
-  
+  <!-- 板块② 左下：对话流 -->
   <div class="panel slot-chat">
-    <div class="cap">Conversation
-      <button class="xlate" id="xlate" title="用鼠标圈选字幕里的几个词（可只选一个词），点此按钮，这几个词就地变成译文">译</button>
-      <button class="xlate" id="xshow" title="显示原文：清除所有翻译，恢复字幕原始内容">原文</button>
+    <div class="cap"><span class="cap-ttl">Conversation</span>
+      <button class="xlate" id="xlate">译</button>
+      <button class="xlate" id="xshow">ORIG</button>
+      <!-- 【2026-12-12 录音开关】紧挨字幕、坐在对话面板标题栏最右：
+           一眼能看出"她现在听不听得到我"，点一下就静音/恢复。 -->
+      <button class="micbtn on" id="micbtn">
+        <span class="lbl">MIC</span>
+      </button>
     </div>
-    
+    <!-- 【2026-11-14 翻译结果条】选中文字→点「译」→显示译文；再点显示原文 -->
     <div class="xlateresult" id="xlateresult" style="display:none"></div>
     <div class="chatbody" id="chat"></div>
-    
-
-
+    <!-- 【2026-11-08 退出显性输出】点 CLOSE NEURO 后覆盖对话区，
+         显示与桌面 bat 一致的分阶段流程 + "她这次记住了什么"。
+         独立层，不碰打字机逻辑；无退出播报时 display:none。 -->
     <div class="exitbody" id="exitlog"></div>
   </div>
 
-  
+  <!-- 板块③④⑤⑥ 中央四大块：终端（PowerShell / C++ 编译） -->
   <div class="panel term">
     <div class="cap">POWER TERMINAL
       <button class="modebtn on" id="mode-ps">PS</button>
-      <button class="modebtn" id="mode-cpp">C++</button>
       <span class="modehint" id="modehint">PowerShell</span>
-      <span class="runbar" id="runbar">
-        <button class="runbtn run" id="cpprun">▶ RUN</button>
-        <button class="runbtn dbg" id="cppdbg">⚙ DEBUG</button>
-      </span>
       <button class="capbtn" id="termclear">CLEAR</button>
     </div>
+    <!-- 【2026-12-18 数据甲板】中央模块新增：后台运行日志 / 上下文记忆 / 运行数据
+         三栏实时面板（主进程 ChatRoom._tick 的 dash 字段注入；少女主题下隐藏）。 -->
+    <div class="deck" id="deck">
+      <section class="dcard dclog">
+        <div class="dchead"><span class="dcttl">RUNTIME LOG</span><span class="dcsub" id="dlog-sub">--</span></div>
+        <div class="dcbody" id="dlog"><span class="dl-empty">等待日志…</span></div>
+      </section>
+      <section class="dcard dcmem">
+        <div class="dchead"><span class="dcttl">CONTEXT MEMORY</span><span class="dcsub" id="dmem-sub">--</span></div>
+        <div class="dcbody" id="dmem"><span class="dm-empty">等待后端记忆…</span></div>
+      </section>
+      <section class="dcard dcstat">
+        <div class="dchead"><span class="dcttl">RUNTIME STATS</span><span class="dcsub" id="dstat-sub">--</span></div>
+        <div class="dcbody" id="dstat"></div>
+      </section>
+    </div>
     <div class="termbox">
-      <textarea id="cppeditor" spellcheck="false" autocomplete="off" wrap="off"
-        placeholder="// C++ 源码编辑区：在这里写代码，点上方 ▶ RUN 编译运行，⚙ DEBUG 带调试信息编译"></textarea>
-      <div id="dragbar" title="拖动调整编辑区高度：向上盖住代码，向下拖到底部"></div>
       <div id="termout"></div>
       <div id="terminput"><span id="termps">PS&gt;</span><input id="termline" spellcheck="false" autocomplete="off" placeholder="输入命令，回车执行（exit 退出）"></div>
     </div>
   </div>
 </div>
 
-<script>function tick() {
+<script>
+// =====================================================================
+// 【2026-12-18 主题系统】暗黑（默认）/ 少女（sakura）
+//   · html[data-theme="sakura"] 激活少女主题（样式在 css/chatroom-theme.css）
+//   · 用户点击 #themebtn → __setTheme(next, true) → 同时 __send('theme', t)
+//     让主进程写回 config.ui.chat_theme（重启后保留）。
+//   · 页面加载时先读 localStorage 防闪烁；主进程 did-finish-load 再用
+//     权威配置调一次 __setTheme(t, false)。
+// =====================================================================
+(function(){
+  function $(id){ return document.getElementById(id); }
+  function labels(t, hidden){
+    var tb = $('themebtn');
+    if (tb){
+      var l = tb.querySelector('.tb-lbl');
+      if (l) l.textContent = (t === 'sakura') ? '主题 · 少女' : 'THEME · DARK';
+      var ic = tb.querySelector('.tb-ic');
+      if (ic) ic.textContent = (t === 'sakura') ? '♡' : '✦';
+    }
+    var bg = $('bgpick'); if (bg) bg.textContent = (t === 'sakura') ? '✿ 换壁纸' : 'BG PICK';
+    var bc = $('bgclear'); if (bc) bc.textContent = (t === 'sakura') ? '默认壁纸' : 'BG NONE';
+    var hb = $('hide');
+    if (hb){
+      hb.textContent = (t === 'sakura')
+        ? (hidden ? '✿ 显示界面' : '☁ 隐藏界面')
+        : (hidden ? 'SHOW' : 'HIDE');
+    }
+  }
+  window.__themeName = 'dark';
+  window.__setTheme = function(t, fromUser){
+    t = (t === 'sakura') ? 'sakura' : 'dark';
+    window.__themeName = t;
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('neuro.chat.theme', t); } catch(e){}
+    labels(t, document.body.classList.contains('hidden-mode'));
+    if (fromUser && typeof __send === 'function'){
+      try { __send('theme', t); } catch(e){}
+    }
+  };
+  window.__hideLabel = function(hidden){ labels(window.__themeName, !!hidden); };
+  try {
+    var saved = localStorage.getItem('neuro.chat.theme');
+    if (saved === 'sakura' || saved === 'dark') window.__setTheme(saved, false);
+  } catch(e){}
+})();
+</script>
+<script>
+// 动态时钟：每秒走字，日期/星期一起显示
+function tick() {
   var d = new Date();
   var p = function(n){ return (n < 10 ? '0' : '') + n; };
   document.getElementById('clock').textContent =
@@ -508,16 +762,32 @@ tick(); setInterval(tick, 1000);
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 function lineClass(s){
   if (/^\[.*\] cmd:/.test(s)) return 'cmd';
+  // 【2026-11-15 统一身份】视觉=她的眼睛，她看到屏幕后说的话跟主对话是同一个
+  // Neuro。后端已把视觉插话落盘为 "neuro"（不再有 "neuro(识图)"）。这里仍兼容
+  // 旧日志里残留的 "neuro(识图)" 历史行 —— 一并归到 neuro 样式，颜色完全统一，
+  // 不再有"两个身份"的割裂感。
   if (/^\[.*\] neuro(?:\(识图\))?:/.test(s)) return 'neuro';
   if (/\[desktop\]/.test(s)) return 'desktop';
   if (/\[vision\]/.test(s)) return 'vision';
   if (/error|失败|异常|Error|Traceback/i.test(s)) return 'err';
   return 'sys';
 }
+// =====================================================================
+// 【2026-11-21 跨行翻译 · 纯函数模块】无 DOM 依赖；页面逻辑与
+// tests/check_chatroom_xlate.js 共用同一份实现（下面标记区间内的代码会被
+// 测试原样抽出执行，请勿在里面引用 document / window.__lastChat 等外部状态）。
+//
+// 根因备忘：DOM 里每行 .msg 的可见文本 = 原始行（含 "[时间] 说话人: " 前缀），
+// 跨行圈选 getSelection().toString() 就是各行文本用空白相连 —— 里面【含】
+// 中间行的前缀。旧版拿"剥掉前缀的 bare 文本"去匹配 → 永远对不上 → 跨行翻译
+// 定位失败；即使定位成功，替换时同样对不上 → 译文写不回字幕。这里统一改成
+// 用【原始行文本】拼接匹配，同时保留单行 / 多层历史前缀的兼容兜底。
+// ==== XLATE_PURE_START ====
 (function (root) {
   'use strict';
   function collapse(s){ return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
 
+  // 行首前缀：支持多层方括号（"[上次会话] [21:22:01] neuro: "）与 "[--] session: "
   var PREFIX_RE = /^(?:\[[^\]]*\]\s*)*(?:\[--\]\s*)?(\S+):\s*/;
   function prefixOf(line){
     var m = String(line == null ? '' : line).match(PREFIX_RE);
@@ -525,10 +795,15 @@ function lineClass(s){
   }
   function bare(line){ return collapse(String(line == null ? '' : line).replace(PREFIX_RE, '')); }
 
+  // 兜底用：把选区里【中间行】残留的 "[时间] 说话人: " 前缀剥掉，
+  // 用于 "DOM 文本与原始行不完全一致"（hold / typing 行）时的兼容匹配。
   function stripEmbeddedPrefixes(s){
     return collapse(String(s == null ? '' : s).replace(/(?:\[[^\]]*\]\s*)*(?:\[--\]\s*)?[^\s:]+:\s*/g, ' '));
   }
 
+  // 在 lines 里找 needle 覆盖的最小行区间；textOf 决定匹配用的文本形态。
+  // 不再用 "累计长度 + 40/60 字符" 的 break 判断（起点行可能远长于选区，
+  // 一 break 就断链，跨两条对话的圈选拼不到后面）—— 行数 ≤60，全扫无压力。
   function findSpan(arr, needle, textOf){
     for (var s = arr.length - 1; s >= 0; s--){
       var acc = textOf(arr[s]);
@@ -536,7 +811,7 @@ function lineClass(s){
       if (acc.indexOf(needle) >= 0) return { s: s, e: s };
       for (var e = s + 1; e < arr.length; e++){
         var t = textOf(arr[e]);
-        if (!t) continue;                    
+        if (!t) continue;                    // hold / 被翻译清空的行：DOM 里也没文字
         acc = acc + ' ' + t;
         if (acc.indexOf(needle) >= 0) return { s: s, e: e };
       }
@@ -548,31 +823,40 @@ function lineClass(s){
     return ranges.length - 1;
   }
 
+  // 定位选区：返回 { startIdx, endIdx, sel } 或 null。
+  // 永远由调用方传入【原文】lines（__rawChat），避免译文干扰对位。
   function locate(lines, selRaw){
     var arr = Array.isArray(lines) ? lines : [];
     var sel = collapse(selRaw);
     if (!sel) return null;
+    // ① 单行命中：原始行直接 indexOf（DOM 单行选区不含前缀，天然是子串）
     for (var i = arr.length - 1; i >= 0; i--){
       var line = collapse(arr[i]);
       if (line && line.indexOf(sel) >= 0) return { startIdx: i, endIdx: i, sel: sel };
     }
+    // ② 跨行：拿【原始行文本】拼接（含中间行前缀）—— 与 DOM 选区同构
     var f = findSpan(arr, sel, collapse);
     if (f) return { startIdx: f.s, endIdx: f.e, sel: sel };
+    // ③ 兜底：剥掉选区里中间行的前缀后，与 bare 行拼接匹配
     var selBare = stripEmbeddedPrefixes(sel);
     if (selBare && selBare !== sel){
       f = findSpan(arr, selBare, bare);
       if (f) return { startIdx: f.s, endIdx: f.e, sel: selBare };
     }
+    // ④ 兜底：原样选区 vs bare 行拼接（前缀格式怪异时）
     f = findSpan(arr, sel, bare);
     if (f) return { startIdx: f.s, endIdx: f.e, sel: sel };
     return null;
   }
 
+  // 就地替换：把 lines[startIdx..endIdx] 里 sel 覆盖的文字换成 translated。
+  // 行数不变（中间行清空为 ''），打字机游标 idx 与显示数组始终对齐。
   function applyRange(lines, startIdx, endIdx, sel, translated){
     if (!Array.isArray(lines) || startIdx < 0 || startIdx >= lines.length) return false;
     var ei = Math.min(Math.max(endIdx, startIdx), lines.length - 1);
     var needle = collapse(sel), dst = collapse(translated);
     if (!needle || !dst) return false;
+    // 依次尝试 raw / bare 两种文本形态（与 locate 的匹配路径一致）
     var modes = [collapse, bare];
     for (var mi = 0; mi < modes.length; mi++){
       var textOf = modes[mi], segs = [], ranges = [], cursor = 0;
@@ -580,7 +864,7 @@ function lineClass(s){
         var t = textOf(lines[startIdx + k]);
         segs.push(t);
         ranges.push({ a: cursor, b: cursor + t.length });
-        cursor += t.length + 1;              
+        cursor += t.length + 1;              // +1 = 拼接用的单空格
       }
       var joined = segs.join(' ');
       var pos = joined.indexOf(needle);
@@ -590,17 +874,17 @@ function lineClass(s){
       var out = [];
       for (var n = 0; n < segs.length; n++){
         var orig = lines[startIdx + n];
-        var pf = (textOf === bare) ? prefixOf(orig) : '';  
-        if (n < ss || n > es){ out.push(orig); continue; } 
+        var pf = (textOf === bare) ? prefixOf(orig) : '';  // bare 模式要把前缀补回
+        if (n < ss || n > es){ out.push(orig); continue; } // 区间外保持原样
         if (ss === es){
           out.push(pf + segs[n].slice(0, pos - ranges[n].a) + dst
                    + segs[n].slice(endPos - ranges[n].a));
         } else if (n === ss){
           out.push(pf + segs[n].slice(0, pos - ranges[n].a) + dst);
         } else if (n === es){
-          out.push(segs[n].slice(endPos - ranges[n].a));    
+          out.push(segs[n].slice(endPos - ranges[n].a));    // 尾行保留命中之后的文字
         } else {
-          out.push('');                                     
+          out.push('');                                     // 中间行清空，不增删行
         }
       }
       for (var w = 0; w < out.length; w++) lines[startIdx + w] = out[w];
@@ -609,11 +893,20 @@ function lineClass(s){
     return false;
   }
 
+  // 【2026-11-21 三修 · 两条对话一起翻译】把一个【跨行选区】按行切成若干
+  // 独立"待译片段"，每行一段。旧版把整个跨行选区当成【一段】送去翻译，
+  // 译文整坨塞进首行、其余行清空 —— 用户看到的就是"只翻译了这一个对话，
+  // 另一个对话不见了"。新版：一次圈选 N 条对话 → 切成 N 段 → 分别翻译 →
+  // 各自写回各自那一行，两条对话都留下、都在自己位置，行数不变。
+  //
+  // 返回 [{ idx, text }]：idx=行号，text=该行被圈中的【去前缀】文本（干净，
+  // 可直接送翻译接口，也能被 applyRange 在原文行里重新定位）。
   function splitTargets(lines, startIdx, endIdx, selRaw){
     var arr = Array.isArray(lines) ? lines : [];
     var needle = collapse(selRaw);
     if (!needle || startIdx < 0 || startIdx >= arr.length) return [];
     var ei = Math.min(Math.max(endIdx, startIdx), arr.length - 1);
+    // 两种文本形态都试：原始行(带前缀)用原样选区；bare 行用剥掉中间前缀的选区。
     var modes = [
       { textOf: collapse, sel: needle },
       { textOf: bare,     sel: stripEmbeddedPrefixes(needle) }
@@ -635,14 +928,19 @@ function lineClass(s){
     var out = [];
     for (var n = 0; n < segs.length; n++){
       var oa = Math.max(pos, ranges[n].a), ob = Math.min(endPos, ranges[n].b);
-      if (ob <= oa) continue;                         
+      if (ob <= oa) continue;                         // 这一行没被圈到
       var piece = collapse(segs[n].slice(oa - ranges[n].a, ob - ranges[n].a));
-      piece = collapse(piece.replace(PREFIX_RE, '')); 
+      piece = collapse(piece.replace(PREFIX_RE, '')); // 去掉可能带入的说话人前缀
       if (piece) out.push({ idx: startIdx + n, text: piece });
     }
     return out;
   }
 
+  // 把全部 overlay 套到【原文】上，返回新数组（不改入参）。
+  // 定位永远基于 base（干净原文），所以多次翻译能正确叠加；某条 overlay
+  // 找不到原文（日志滚动/原文被冲掉）就跳过，绝不因此让字幕白屏。
+  // overlay 可选带 idx（行号）：优先用它定位（两条对话文字相同时不错位），
+  // 但该行文字必须对得上，日志滚动后失效就回落到全局 locate。
   function applyOverlay(baseLines, overlays){
     var base = Array.isArray(baseLines) ? baseLines : [];
     var out = base.slice();
@@ -668,28 +966,102 @@ function lineClass(s){
     splitTargets: splitTargets
   };
 })(typeof window !== 'undefined' ? window : globalThis);
+// ==== XLATE_PURE_END ====
 var __sig = {};
 var __paused = false;
+// 【2026-11-08 智能自动滚动】用户是否在翻看往期记录。
+//   true  → 新台词不强制滚到底（尊重用户在看的位置）
+//   false → 正常自动跟随（在底部就滚到底）
+// 用户滚回底部自动解除；初始 false（刚加载跟随到底）。
 var __userScrolledUp = false;
-var __lastAtBottom = true;   
+var __lastAtBottom = true;   // 上一轮是否在底部（用于区分"主动上翻"与"加载中"）
+// 【2026-12-19 修"字幕无法自动滚动"】记录最近一次"程序贴底"的时刻。
+// 浏览器 scroll 事件异步派发：程序设完 scrollTop 后如果下一条进度/新行
+// 又把内容撑高，scroll 回调执行时算出的位置已在底部之外 → 旧逻辑误判成
+// "用户主动上翻" → 置 __userScrolledUp=true 且永不自解 → 之后字幕再也不跟滚。
+var __autoScrollAt = 0;
+function __pinChatBottom(el){
+  if (!el) return;
+  __autoScrollAt = Date.now();
+  el.scrollTop = el.scrollHeight;
+  __lastAtBottom = true;
+  if (__userScrolledUp) __userScrolledUp = false;
+}
+// 【2026-11-07 逐词打字机】全局打字机状态
+//   __typer.idx —— 当前正在逐词揭示的句子在 chat 数组里的下标
+//   __typer.words —— 该句按空格切好的词数组
+//   __typer.shown —— 已揭示的词数（每 tick 推进，被打断则停住）
+//   __typer.frozen —— 被打断（true）或已揭示完（false）时停住
 var __typer = { idx: -1, words: [], body: '', shown: 0, frozen: true, lineSig: '', mode: 'fixed' };
+// 【2026-11-08 打断锁 / 2026-11-21 改】被打断后，TTS 会 stop（playing/speaking 归零），
+// 若继续套用"整轮说完补齐整句"的规则，就会把台词刷成整句，违背"打断时停在那词"。
+// 打断置 true → 冻结打字机；【2026-11-21】解锁改由 8s 过期 + segToken 新段推进，
+// 不再依赖 seg 文本判断（文本判定会在前后切句不一致时永久锁死）。
 var __ttsInterruptLock = false;
 var __ttsInterruptLockAt = 0;
+// 【2026-11-08 语音活跃期】最近 8 秒内收到过 TTS 进度 → 说明她正在语音对话。
+// 活跃期内由 TTS 进度严格驱动字幕，【未播到的台词不渲染文字】；超过 8 秒
+// 无进度（纯文本输入 / TTS 桥不可用）才退回整行显示，保证字幕不会永远空着。
 var __ttsLastAt = 0;
+// 【2026-11-08 三修 —— "先整句、再取消、再逐词重打"的根治】
+// 旧实现：__ttsLive() 是 12 秒硬窗口，gating = 时间窗口 && 曾播过。
+//   静默期（她在想 / 你在打字）只要超过 12 秒，闸门就【自行关闭】→ 刚写进
+//   chat_log 的 neuro 行被判成 full（整句显示）；等 TTS 真正开播、进度推来，
+//   游标移到这一行 → 又变回 typing、从 0 词重新揭示 → 视觉上就是
+//   "先把整句亮出来，然后取消掉，再一个一个词蹦出来"。
+// 新实现：闸门一旦开启（= 确实收到过播放进度）就【保持开启】，不按时间自行关闭。
+//   日志早于语音落盘是常态，那些"还没播到的行"由 __lineMode 判成 hold（空占位），
+//   完全交给实时进度推进 —— 这样永不会出现"整句先亮"。
+//   纯文本对话（从未收到过任何播放进度）仍然是整行显示，字幕不会永远空着。
 var __ttsEverPlaying = false;
-var __HOLD_MAX_MS = 12000;   
-var __holdSince = 0;         
+var __HOLD_MAX_MS = 8000;   // 未播行静默容忍上限（2026-12-13 12s→8s：Fish 段间抖动实测
+                            // 3.5~7.3s，8s 仍高于段间间隙，但"中断后干等"从 12s 压到 8s；
+                            // 本地 TTS 上线后段间间隙会缩到 <2s，届时可再收紧到 5s）
+var __holdSince = 0;         // "存在未播行"的起始时刻（0 = 当前没有未播行）
+// 【2026-11-21 根修】游标生存期追踪：游标（__typer.idx）最近一次变化的时间戳。
+// 进度帧活跃但游标卡死（seg 匹配不上）时，靠它强制开闸，字幕不再永久 hold。
 var __holdCursorIdx = -1;
 var __holdCursorAt = 0;
+// 【2026-12-19 修"他说的话不显示，直到我再说下一句才冒出来"】
+// 标记"已经放弃同步、本轮直接整行显示"的轮次（存该轮最后一条用户行文本，
+// 行号会随日志裁剪漂移，所以用文本）。看门狗 / 游标逃生舱放行时写入；
+// 同轮后续进度帧一律忽略（避免整行显示后又缩回逐词重打一遍），
+// 下一轮用户消息到达（轮次标记变化）自动解除。
+var __holdAbandonUser = '';
 function __ttsLive(){ return (Date.now() - __ttsLastAt) < __HOLD_MAX_MS; }
-function __ttsGating(){ return __ttsEverPlaying; }   
+function __ttsGating(){ return __ttsEverPlaying; }   // 不再吃时间窗口 → 静默期不会闪整句
+// 【看门狗】存在未播行（hold）却长时间拿不到任何进度 → TTS 合成失败/进度桥断开，
+// 放开闸门把台词显示出来，保证字幕不会永久空着。
+// 正常语音轮次的段间合成间隙远短于 __HOLD_MAX_MS，不会误触发。
 function __holdWatchdog(hasHold){
   if (!hasHold){ __holdSince = 0; return false; }
   var now = Date.now();
   if (!__holdSince) __holdSince = now;
+  // 期间只要来过一次进度，就重置计时
+  // 【2026-11-21 注】这正是旧漏洞：进度帧活跃但游标定位失败时，这里无限重置。
+  // 补救由 paint() 里的"游标生存期"硬逃生舱完成（30s 游标不动即开闸）。
   if (__ttsLastAt > __holdSince){ __holdSince = now; return false; }
   return (now - __holdSince) > __HOLD_MAX_MS;
 }
+// ============================================================================
+// 【2026-11-29 字幕分块根治 —— "整句突然蹦出来 / 有时不显示 / 不同步"】
+//
+// 旧实现：`String(s).match(/\S+\s*/g)` —— 只按空白切。
+// 英文一行有 8~15 个词 → 逐词揭示正常；**中文一行几乎没有空格** →
+// 整句被当成【1 个块】。于是：
+//   · words.length === 1 → shown 只能是 0 或 1 → 二元跳变：
+//     要么整句不出现（0），要么说完最后一个字才哗一下全出来（1）；
+//   · __shownByCharFrac 里 `acc += words[i].length + 1` 假设"块间有一个空格"，
+//     中文没有空格 → 目标字符数算错 → 进度与语音对不上；
+//   · __typingText 用 join(' ') 拼回来 → 中文块之间被硬塞空格，
+//     与原文不一致，还会让 paint 的增量比对永远判"变了"→ 每秒重建 DOM。
+//
+// 新实现：切成"块序列"，每块记录 **在原文里的结束位置 e** 与
+// **归一化字符数 n**（归一化 = 去掉标点/空白并小写，与 TTS 的 frac 同源）。
+//   · 拉丁字母/数字连成一词（don't、3.5、mind? 都是一个块）；
+//   · 汉字/假名/谚文【逐字】成块（中文的真实"词"边界不可靠，逐字最稳）；
+//   · 中英文标点并入前一个块（不单独占一次揭示，也不会被吞掉）；
+//   · 显示时直接 slice(0, 最后一块的 e) —— 保留原文空格，绝不 join 空格。
 function __splitWords(s) {
   var str = String(s == null ? '' : s);
   var out = [], i = 0, L = str.length;
@@ -700,27 +1072,28 @@ function __splitWords(s) {
   }
   function isCJKPunct(ch) {
     var c = ch.charCodeAt(0);
-    return (c >= 0x3000 && c <= 0x303F)   
-        || (c >= 0xFF00 && c <= 0xFF65)   
-        || (c >= 0x2010 && c <= 0x2027)   
+    return (c >= 0x3000 && c <= 0x303F)   // 、。〈〉《》「」『』【】〔〕 etc
+        || (c >= 0xFF00 && c <= 0xFF65)   // 全角 ，．！？：；（） etc
+        || (c >= 0x2010 && c <= 0x2027)   // – — ‘ ’ “ ” … ‧
         || c === 0x2026;
   }
   while (i < L) {
     var ch = str.charAt(i);
     if (/\s/.test(ch)) { i++; continue; }
     if (isCJKPunct(ch)) {
+      // 标点：并进前一块的尾部（没有前一块就直接跳过 —— 显示按 e 切片，前缀自然带上）
       if (out.length) out[out.length - 1].e = i + 1;
       i++;
       continue;
     }
     var st = i;
     if (isCJK(ch)) {
-      i++;                                 
+      i++;                                 // CJK：一字一块
     } else {
       while (i < L) {
         var c2 = str.charAt(i);
         if (/\s/.test(c2) || isCJK(c2)) break;
-        i++;                               
+        i++;                               // 拉丁/数字/ASCII符号：整词一块
       }
     }
     var tok = str.slice(st, i);
@@ -729,6 +1102,9 @@ function __splitWords(s) {
   }
   return out;
 }
+// 【作用】把"归一化字符播放比例"换算成"已揭示块数"。
+// frac 与 TTS 的 _curSegRevealed/_curSegTotal 同源（都是去标点后的字符比例），
+// 这里用每块的 n 累加，两边口径完全一致 —— 不再有"中文按字数、英文按词数"的错位。
 function __shownByCharFrac(toks, frac){
   if (!toks || !toks.length) return 0;
   if (frac >= 1) return toks.length;
@@ -744,6 +1120,10 @@ function __shownByCharFrac(toks, frac){
   }
   return Math.min(toks.length, n);
 }
+// 【2026-11-29】按"归一化字符数"直接换算已揭示块数。
+// 与 __shownByCharFrac 的区别：那个吃比例（0~1），这个吃绝对字数。
+// live 镜像路径手里握的是"已经说到第几个字"（绝对量），用绝对量最精确：
+// 比例换算会引入一次除法误差，跨行累积几十次后足够偏出一个字。
 function __shownByChars(toks, chars){
   if (!toks || !toks.length) return 0;
   if (chars <= 0) return 0;
@@ -755,6 +1135,9 @@ function __shownByChars(toks, chars){
   }
   return Math.min(toks.length, k);
 }
+// 【2026-11-29】分词缓存：live 镜像路径每帧要给"本轮每一行"算块序列，
+// 一行 20~40 字，10 行就是 400 次正则切分 × 8 帧/秒 —— 白烧 CPU。
+// 按正文文本做键，命中率极高（同一行的文本在一次播放里不变）。
 var __tokCache = Object.create(null);
 var __tokCacheN = 0;
 function __tokensOf(body){
@@ -771,13 +1154,22 @@ function hasSelection(){
   try { var s = window.getSelection(); return !!(s && !s.isCollapsed && String(s).length); }
   catch(e){ return false; }
 }
+// 作用：判定"这一行是不是新增的 neuro 台词"（需要逐词揭示的候选）
+// 聊天房数据是整行注入：一条新台词进来时，它在 chat 里的行号一定 >= 旧尾部。
+// 只对【上一次渲染后新出现的 neuro 行】做打字机；cmd/sys 行立即整行显示。
 function __typerStart(lines, startIdx) {
+  // 找到第一条"在 __typer 进度之后"的 neuro 台词
   for (var i = Math.max(startIdx, __typer.idx + 1); i < lines.length; i++) {
     if (/^\[.*\] neuro:/.test(lines[i])) {
       var body = lines[i].replace(/^\[.*\] neuro:\s*/, '');
       var words = __splitWords(body);
       if (!words.length) continue;
       if (words.length < 2){
+        // 【2026-11-29 修 —— "有的时候不显示文字"】
+        // 旧版这里直接 continue：短句（"嗯。"/"Okay."）不启动打字机，
+        // 游标就永远停在上一条 —— __lineMode 对"游标之后的行"一律判 hold
+        // （空占位），于是这一行要等 12 秒看门狗才肯露出来，甚至一直不露。
+        // 现在：短句照样把游标【落到这一行】并直接标成已揭示完（整行显示）。
         __typer = { idx: i, words: words, body: body, shown: words.length,
                     frozen: true, lineSig: lines[i], _startedAt: Date.now(), mode: 'fixed' };
         return;
@@ -786,11 +1178,65 @@ function __typerStart(lines, startIdx) {
       return;
     }
   }
+  // 【2026-11-08 修】找不到新台词时【不要冻结当前打字机】。
+  // 原来这里无条件 frozen=true：只要新增一条 cmd/sys 行让内容签名变化，
+  // 正在逐词揭示的台词就会被冻在半句、永远显示不完（纯文本兜底路径尤其明显）。
+  // 保持原状态继续揭示，才符合"一句一句说完整"的预期。
 }
+// 【2026-11-21 根治】把桌宠 TTS 的真实播放进度映射到聊天房打字机 —— 按粉色字幕机制。
+// 主进程提供 { segToken, seg, frac, playing, speaking, interrupting }：
+//   segToken —— 段级稳定令牌（粉色字幕 ttsProcessor._segToken，段切换/打断必增）
+//   seg      —— 当前段文本（仅无 segToken 时的兼容兜底用）
+//   frac     —— 该段已播放比例 0~1（_curSegRevealed/_curSegTotal，与粉色字幕同源）
+//   playing  —— 音频是否真的在播；speaking —— 整轮是否还在说（含合成/排队间隙）
+//
+// 【为什么彻底删掉 seg 文本匹配】
+//   后端 chat_log 按句末标点切分 + _clean_final_text 清洗；前端 tts-processor
+//   另一套切句 + 情绪标签清洗。两边措辞/标点/空格/切点都不同 → 归一化模糊匹配
+//   几乎必然失配，只能靠"保持游标 / 前移一行 / 从后往前找"一长串 fallback；
+//   一旦游标已是最后一行就 return false → 新落盘的行永远 hold → 字幕卡死。
+//   现在改用 segToken：新段到来即【顺序推进】到下一条未播 neuro 行，
+//   不依赖任何文本一致性；shown 由 frac 单调决定，进度快慢=揭示快慢。
+//
+// 【根治 慢 / 提前 / 语速快于渲染】
+//   · shown 完全由 frac 决定，不再用固定步长 → 语速多快字幕就多快，不会慢半拍；
+//   · 语音尚未开口（playing=false 且 frac≈0）时冻结在 0 词 → 不会"还没说就渲染出来"；
+//   · 整轮结束（speaking=false 且播放已停止）才补齐整句。
+// 返回是否发生了变化（供调用方决定要不要立即重绘）。
 function __normSpeech(s){
   return String(s || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
 }
-var __cut = null;   
+// ============================================================================
+// 【2026-12-05 二修 —— 打断后【只显示已说内容】（推翻同日"完整显示"方案）】
+//
+// 【用户原话（二修需求）】
+//   "字幕被打断后，不要完整显示，只显示已经说的内容，不显示还没说的内容。
+//    …当他被打断的时候，他知道自己被打断了，所以重新阅读自己在哪儿被打断了，
+//    也就是说，只知道自己说出来的内容，而不是想出来的内容。"
+//
+// 【一修（同日早些时候）为什么错】
+//   一修把打断边界用来"整行显示 + .cut/.unsaid 样式标注" —— 想出来的内容
+//   （生成了没说出口的）全部摆了出来。用户要的正相反：那部分内容【不显示】。
+//
+// 【二修行为】
+//   打断瞬间抓【打断边界】（"重新阅读自己在哪儿被打断了"）：
+//   本轮 neuro 行归一化拼成 roundNorm，已说出的拼成 heardNorm（真前缀关系）。
+//   此后每一行按"已说出多少"渲染，且【跨轮不放出来】：
+//     · 已完整说出 (行尾 <= liveLen)  → 正常显示
+//     · 说出半句   (行首 < liveLen < 行尾) → 只渲染已说出口的前缀（.partial 暗色）
+//     · 没说出口   (行首 >= liveLen)  → hold 空占位，【永不渲染文字】
+//   liveLen 初始 = heardLen；打断后续说（5s 续说原句）真的播出来时随之增长。
+//
+// 【为什么用归一化长度而不是原文字符下标】
+//   归一化（去标点/空白/大小写）后，本轮文本与已说文本仍是严格前缀关系，
+//   长度差 = "已说到第几个字"，零匹配、零比例换算 —— 与 __applyLiveMirror
+//   用的是同一套机制，两边不可能对不上。
+// ============================================================================
+var __cut = null;   // { heardLen, liveLen, heardNorm, spans:[{idx,sig,body,start,len}], at, lastUserIdx }
+// 【2026-12-12】最近一次看到"打断帧"的时刻。打断后若边界没抓成（live 当时为空/
+// 上一轮残留），旧逻辑会在 1.5s 静默后走"轮末放行"把整段台词放出来 —— 那正是
+// 用户报的"被打断后还是整段话显出"。有这个时间戳，放行分支可以拒绝。
+var __sawInterruptAt = 0;
 function __cutBuild(lines, neuro, lastUserIdx, heardNorm){
   if (!heardNorm || !heardNorm.length) return null;
   var spans = [], acc = 0;
@@ -809,10 +1255,12 @@ function __cutBuild(lines, neuro, lastUserIdx, heardNorm){
   return { heardLen: heardNorm.length, liveLen: heardNorm.length, heardNorm: heardNorm,
            spans: spans, at: Date.now(), lastUserIdx: lastUserIdx };
 }
+// 打断边界里"当前已说到第几个归一化字符"：初始 = heardLen，续说播出后只增不减。
 function __cutLiveLen(){
   if (!__cut) return 0;
   return Math.max(__cut.heardLen || 0, __cut.liveLen || 0);
 }
+// 按【行内容签名】找这一行在打断边界里的 span（行号会随日志滚动漂移，签名不会）。
 function __cutSpanOf(i, l){
   if (!__cut) return null;
   var raw = (window.__rawChat && window.__rawChat[i]) || l || '';
@@ -825,6 +1273,7 @@ function __cutSpanOf(i, l){
   }
   return null;
 }
+// 某一行在"打断边界"里的状态：'full' | 'partial' | 'unsaid' | null(不适用)
 function __cutStateOf(idx, l){
   var sp = __cutSpanOf(idx, l);
   if (!sp) return null;
@@ -834,6 +1283,7 @@ function __cutStateOf(idx, l){
   if (L <= sp.start) return 'unsaid';
   return 'partial';
 }
+// 该行"已说出口"的前缀文本（partial 行渲染用；续说播出来后自动变长）。
 function __cutSpokenPrefix(idx, l){
   var sp = __cutSpanOf(idx, l);
   if (!sp) return null;
@@ -843,6 +1293,8 @@ function __cutSpokenPrefix(idx, l){
   var end = toks[Math.min(shown, toks.length) - 1].e;
   return String(sp.body || '').slice(0, end);
 }
+// 【2026-12-05】建立打断边界的公共入口（只建一次，重复调用无副作用）。
+// liveText = 已说出的累积文本（tts.live，与粉色字幕同源）。
 function __tryBuildCut(lines, liveText){
   if (__cut) return __cut;
   var heardNorm = __normSpeech(liveText);
@@ -860,6 +1312,8 @@ function __tryBuildCut(lines, liveText){
   var built = __cutBuild(lines, neuro, lastUser, heardNorm);
   if (!built) return null;
   __cut = built;
+  // 【二修】打断后【不开闸、不补齐】：正在逐词的那一行就地冻结在"已说出的
+  // 最后一个词"，没播到的行继续 hold —— 想出来的内容一律不显示。
   var _sp = __cutSpanOf(__typer.idx, __typer.lineSig);
   if (_sp && __typer.words && __typer.words.length){
     __typer.shown = __shownByChars(__typer.words, heardNorm.length - _sp.start);
@@ -870,53 +1324,163 @@ function __tryBuildCut(lines, liveText){
   __ttsInterruptLockAt = Date.now();
   return __cut;
 }
+// 【2026-11-21 根治】最近一次见到的段级令牌（粉色字幕 _segToken 同源）。
+// 令牌变化 = 新音频段开始 → 游标顺序推进到下一条未播 neuro 行。
 var __lastSegToken = 0;
 
+// ============================================================================
+// 【2026-11-29 五次修 —— 把粉色字幕的机制【真正】搬进聊天房】
+//
+// 粉色字幕（桌宠窗口底部的 #subtitle-text）为什么从来不卡、不蹦句、不失步？
+//   因为它【根本不需要定位】。tts-processor 手里同时握着
+//   "当前段文本" 和 "已揭示字数"，直接 slice 就显示了。
+//   它不关心"这句话属于聊天日志的哪一行"，所以永远不会匹配失败。
+//
+// 聊天房一直做不到，是因为它反过来做：拿 TTS 的段去和日志行做文本匹配
+// （seg 模糊匹配 → 失败；segToken 顺序推游标 → 一行对多段/多行对一段就错位）。
+// 两边切句、清洗、翻译必然不一致，于是反复出现"蹦整句 / 停在半句 / 永久 hold"。
+//
+// 现在改成与粉色字幕【完全同源】的做法：
+//   ① live = 粉色字幕此刻正在显示的完整文本（tts-processor._liveSubtitleText），
+//      它是本轮从开口到现在的累积，且【只增不减、逐字增长】；
+//   ② 把"本轮所有 neuro 行"按归一化字符（去标点/空白/大小写）拼成一条长文本
+//      roundNorm，那么 liveNorm 的长度就【恰好是】"本轮说到第几个字"——
+//      零匹配、零比例换算、零游标状态机；
+//   ③ 再由这个字数反推"当前是第几行、行内第几个字"，
+//      交给现有的 __lineMode 判 full/typing/hold（idx 之前的行自动整行）。
+//
+// 为什么这样就不会蹦整句：
+//   蹦整句的唯一成因是"游标被一次性推到下一行"。这里行号是【字数算出来的】，
+//   字数逐字增长 → 行号只会一格一格跳，且跳的时候上一行必然已经显示完整，
+//   视觉上就是"这一行说完，下一行开始"，与粉色字幕的节奏天然一致。
+//
+// 返回 null = live 不可用（老 bridge / 还没开口）→ 调用方回落到旧路径。
+// 返回 true/false = 是否发生了变化（供调用方决定立刻重绘）。
+// ============================================================================
+// 【2026-12-19 修 —— 容忍轻微不一致的逐行对齐】
+// 严格前缀要求"chat_log 的文本与 TTS 念的文本一字不差"。实际会差：
+//   · TTS 出口会剥中文字符/emoji，日志保留；
+//   · 后端按句落盘，偶发把两句并进一行 / 多出工具旁白行；
+//   · 逐句日志比 TTS 文本多/少空格标点（归一去掉了，但汉字没去）。
+// 严格前缀一旦错位就永远停在错位点 → 第一行显示到一半、后面全部 hold，
+// 直到用户再说一句才把上一轮当历史整行放出。
+// 这里按行顺序对齐 liveNorm：能匹配的行走完；当前行部分匹配显示前缀；
+// 完全不匹配的行（不是语音内容的旁白）允许跳过，不拖死后面已说出口的行。
+function __alignLiveToSpans(spans, liveNorm){
+  if (!spans || !spans.length || !liveNorm || !liveNorm.length) return null;
+  var pos = 0;
+  for (var i = 0; i < spans.length; i++){
+    var nb = spans[i].norm || '';
+    if (!nb) continue;
+    if (pos >= liveNorm.length) return { cur: i, inRow: 0 };
+    var rest = liveNorm.slice(pos);
+    var p = 0, mn = Math.min(rest.length, nb.length);
+    while (p < mn && rest.charCodeAt(p) === nb.charCodeAt(p)) p++;
+    if (p === nb.length){ pos += nb.length; continue; }           // 本行已完整说出
+    if (p === rest.length) return { cur: i, inRow: rest.length }; // 本行说到一半
+    if (p >= Math.min(3, nb.length)) return { cur: i, inRow: p }; // 行内小差异，按已对上的字数
+    // 行首对不上：① TTS 省掉了行首的中文/符号 → 在行内找 rest 的起点
+    var head = rest.slice(0, Math.min(8, rest.length));
+    var at = nb.indexOf(head.slice(0, Math.min(4, head.length)), 1);
+    if (at > 0){
+      var tail = nb.slice(at), p2 = 0, m2 = Math.min(rest.length, tail.length);
+      while (p2 < m2 && rest.charCodeAt(p2) === tail.charCodeAt(p2)) p2++;
+      if (p2 === tail.length){ pos += tail.length; continue; }
+      if (p2 > 0) return { cur: i, inRow: Math.min(nb.length, at + p2) };
+    }
+    // ② 本行不是语音内容（旁白/系统行）→ rest 开头若匹配得上后面某行，跳过本行
+    var skip = false;
+    for (var j = i + 1; j < spans.length; j++){
+      var nj = spans[j].norm || '';
+      if (!nj) continue;
+      var q = 0, m3 = Math.min(rest.length, nj.length, 6);
+      while (q < m3 && rest.charCodeAt(q) === nj.charCodeAt(q)) q++;
+      if (q >= Math.min(3, nj.length)){ skip = true; break; }
+    }
+    if (skip) continue;
+    return { cur: i, inRow: 0 };
+  }
+  return { cur: spans.length - 1, inRow: spans[spans.length - 1].len };
+}
 function __applyLiveMirror(tts, lines, neuro, lastUserIdx, playing){
   var liveNorm = __normSpeech(tts && tts.live);
+  // 【2026-12-05 二修 —— 续说从打断边界接着走】
+  // 打断后 5s 续说原句时，tts-processor 内部 reset 过，live 只含【续说那半截】。
+  // 把打断边界里已说的 heardNorm 拼在前面，才是本轮真正的"已说到第几个字"——
+  // 续说逐词揭示从边界处继续，而不是失配后整行放出来。
   if (__cut && __cut.lastUserIdx === lastUserIdx && __cut.heardNorm){
     liveNorm = __cut.heardNorm + liveNorm;
   }
   if (!liveNorm.length) return null;
 
+  // 【2026-12-19 回退 12-18 快路径】之前把整轮 live 直接塞进本轮【最后一行】，
+  // 导致多句回复时：前面几句永久 hold、最后一行一次显示整轮累积文字 ——
+  // 与粉色字幕（当前页/当前句逐字）完全不同步。恢复按归一化字数把 live
+  // 分配到本轮每一行：说完的行整行、当前行逐字、未说到的行 hold。
+
+  // 本轮 = 最后一条用户消息之后的 neuro 行；同时建"归一化累积偏移表"
   var spans = [], roundNorm = '', acc = 0;
   for (var i = 0; i < neuro.length; i++){
     if (lastUserIdx >= 0 && neuro[i].idx < lastUserIdx) continue;
     var nb = __normSpeech(neuro[i].body);
-    spans.push({ idx: neuro[i].idx, body: neuro[i].body, start: acc, len: nb.length });
+    spans.push({ idx: neuro[i].idx, body: neuro[i].body, start: acc, len: nb.length, norm: nb });
     acc += nb.length;
     roundNorm += nb;
   }
   if (!spans.length) return null;
 
+  // ---- 把 liveNorm 换算成"本轮已揭示字数" L ----
   var L = -1;
   if (liveNorm.length <= roundNorm.length && roundNorm.indexOf(liveNorm) === 0){
-    L = liveNorm.length;                         
+    L = liveNorm.length;                         // 精确：live 是本轮文本的真前缀
   } else if (liveNorm.length > roundNorm.length && liveNorm.indexOf(roundNorm) === 0){
-    L = roundNorm.length;                        
+    L = roundNorm.length;                        // live 跑到了已落盘文本之外（日志慢）
   } else {
-    var cm = 0, mn = Math.min(liveNorm.length, roundNorm.length);
-    while (cm < mn && liveNorm.charCodeAt(cm) === roundNorm.charCodeAt(cm)) cm++;
-    if (cm < 4){
+    // 不是前缀关系 → 【2026-12-19】先做容忍对齐（按行），别一点文本差异就整轮卡死
+    var _al = __alignLiveToSpans(spans, liveNorm);
+    if (_al){
+      var _asp = spans[_al.cur];
+      L = Math.max(0, Math.min(roundNorm.length,
+          (_asp ? _asp.start : 0) + Math.max(0, Number(_al.inRow) || 0)));
+    } else {
+      // 兜底：算公共前缀，能对多少算多少
+      var cm = 0, mn = Math.min(liveNorm.length, roundNorm.length);
+      while (cm < mn && liveNorm.charCodeAt(cm) === roundNorm.charCodeAt(cm)) cm++;
+      L = cm;
+    }
+    var cm2 = L;
+    if (cm2 < 2){
+      // 【2026-12-05 二修】本轮被打断过 → 绝不"失配整行放出"：没说出口的内容
+      // （想出来的）不显示，宁可停在打断边界。续说开播后 heardNorm+live 能重新对齐。
       if (__cut && __cut.lastUserIdx === lastUserIdx) return false;
+      // 【失配】最典型的场景就是用户点了「译」：聊天房里这一行已经是译文，
+      // 而她在念原文，两边逐字对齐全无可能。这时唯一正确的做法是
+      // 【停止逐字】——整行显示，绝不能让字幕卡在 hold 里（那才是用户报的
+      // "字幕不动了"）。下一轮（新的一条 cmd 行出现后）roundNorm 是纯原文，
+      // 会自动恢复逐字。
       if (__typer.mode === 'tts' && __typer.idx >= 0 && !__typer.frozen){
         __typer.shown = __typer.words.length;
         __typer.frozen = true;
       }
+      // 游标复位：让 __lineMode 不再对"游标之后的行"返回 hold。
+      // 不这么做的话，失配期间后面那几行会永久空着 —— 那正是"字幕不动了"。
       __typer = { idx: -1, words: [], body: '', shown: 0, frozen: true,
                   lineSig: '', mode: 'fixed' };
       var first = !__liveMismatch;
       __liveMismatch = true;
       if (__ttsEverPlaying){ __ttsEverPlaying = false; return true; }
-      return first;    
+      return first;    // 第一次失配要重绘一次（整行放出来），之后不必每帧刷
     }
-    L = cm;      
   }
   __liveMismatch = false;
+  // 【2026-12-05 二修】续说真的播出来的部分 → 打断边界随之增长（说出来才显示）。
   if (__cut && __cut.lastUserIdx === lastUserIdx){
     if (L > (__cut.liveLen || 0)) __cut.liveLen = L;
   }
 
+  // ---- 字数 → 行号 ----
+  // 找"最后一个 start <= L"的行：L 落在这行的 [start, start+len) 里。
+  // L 超过全部行 → 落在最后一行末尾（整行已说完）。
   var cur = spans.length - 1;
   for (var k = 0; k < spans.length; k++){
     if (L < spans[k].start + spans[k].len){ cur = k; break; }
@@ -924,7 +1488,12 @@ function __applyLiveMirror(tts, lines, neuro, lastUserIdx, playing){
   var sp = spans[cur];
   var toks = __tokensOf(sp.body);
   var inRow = Math.max(0, Math.min(sp.len, L - sp.start));
+  // 语音还没开口（playing=false 且一个字都没揭示）→ 停在 0，杜绝"提前渲染"
   var shown = (!playing && L === 0) ? 0 : __shownByChars(toks, inRow);
+  // 单调保护：同一行的 shown 只增不减（帧抖动不会让字幕回跳）
+  // 【必须带 body 判据】chat_log 的行号会跨轮复用（主进程只读尾部 N 行），
+  // 光比 idx 会把"上一轮那一行的已显示字数"当成新行的进度 —— 新行一开始
+  // 就被撑满（表现为新台词直接整句出现）。文本相同才是同一行。
   var sameLine = (__typer.idx === sp.idx && __typer.mode === 'tts'
                   && __typer.body === sp.body);
   if (sameLine && shown < __typer.shown) shown = __typer.shown;
@@ -934,32 +1503,109 @@ function __applyLiveMirror(tts, lines, neuro, lastUserIdx, playing){
               lineSig: lines[sp.idx], _startedAt: Date.now(), mode: 'tts', pendingRender: true };
   return __progressMoved();
 }
+// 【2026-11-29】本轮是否处于"live 无法逐字对齐"状态（典型：已翻译成译文）。
+// 置位时 paint 会关闸整行显示；出现新的 cmd 行（新一轮）时清掉。
 var __liveMismatch = false;
 var __mismatchAtUser = -1;
+// 【2026-11-29】"本轮开始静默"的时刻（playing/speaking 都为 false 的起点）。
+// 用于区分"段间合成间隙"和"整轮真的说完了"：前者几百毫秒，后者持续静默。
 var __quietSince = 0;
 
-function __applyTtsProgress(tts, lines){
+// 【2026-12-19 修】缓存最后一帧 TTS 实时进度：进度帧到达时窗口里的 __rawChat
+// 可能还没读到刚落盘的新 neuro 行（SSE tick 要等 3 个 HTTP），等 __render 把行
+// 读进来时帧早停了 → 整轮 hold 到用户再说下一句。拿到新行时用缓存帧重放一次。
+var __lastTtsFrame = null;
+var __lastTtsFrameAt = 0;
+var __lastTtsFrameUser = '';
+function __lastUserLineOf(lines){
+  for (var i = (lines ? lines.length : 0) - 1; i >= 0; i--){
+    if (__isUserLine(lines[i])) return String(lines[i] || '');
+  }
+  return '';
+}
+// 轮次标记：优先最后一条用户行；没有用户行时用最后一行兜底
+function __roundMarker(lines){
+  return __lastUserLineOf(lines) || ('&' + ((lines && lines[lines.length - 1]) || ''));
+}
+function __rememberTtsFrame(tts, lines){
+  if (!tts || typeof tts !== 'object') return;
+  __lastTtsFrame = tts;
+  __lastTtsFrameAt = Date.now();
+  __lastTtsFrameUser = __lastUserLineOf(lines || []);
+}
+window.__reapplyTtsFrame = function(lines){
+  try {
+    if (!__lastTtsFrame || !lines || !lines.length) return false;
+    if (Date.now() - __lastTtsFrameAt > 20000) return false;         // 太旧的帧不补
+    if (__lastUserLineOf(lines) !== __lastTtsFrameUser) return false; // 已进入新一轮
+    return __applyTtsProgress(__lastTtsFrame, lines, true);
+  } catch (e) { return false; }
+};
+function __applyTtsProgress(tts, lines, force){
   if (!tts || !lines || !lines.length) return false;
+  // 【2026-12-19】本轮已被看门狗/逃生舱放弃同步 → 整行显示保持稳定，
+  // 迟到的进度帧不再把字幕拉回逐词（否则先整行再重打一遍）。
+  if (__holdAbandonUser){
+    if (__holdAbandonUser === __roundMarker(lines)) return false;
+    __holdAbandonUser = '';   // 已进入新一轮
+  }
   var ts = Number(tts.ts) || 0;
-  if (ts && (Date.now() - ts > 1200)) return false;
-  if (ts && __lastProgressTs && ts < __lastProgressTs) return false;
-  if (ts) __lastProgressTs = ts;
+  // 【2026-12-19 修 —— "上一句不显示，直到下一句 cmd 才出现"】
+  // 实时帧经 IPC 到达时用的 window.__rawChat 可能还停在旧内容（SSE tick 正
+  // 在等 status/motor/train 三个 HTTP，慢时 1s+），而 TTS 只播几秒：那几帧
+  // 定位不到新行，等 __render 把新行读进来时进度帧早已停了 → 整轮 hold，
+  // 直到用户再说一句（上一轮 neuro 行落到 lastUser 之前才被当历史整行显示）。
+  // 现在：缓存最后一帧，在 __render 拿到新行时用 force=true 重放一次
+  // （见 __reapplyTtsFrame），陈旧/回归的时间戳保护只对实时帧生效。
+  if (!force) {
+    // 【2026-11-08 二修】陈旧进度一律不应用（阈值 3s→1.2s，并拒绝时间戳倒退）。
+    // 旧版 3 秒太宽：上一轮的"轮末终态"在静默期被每秒轮询反复套用，
+    // 把刚落盘的新台词一次刷成整句，随后新一轮开播又缩回 0 词 ——
+    // 这正是用户看到的"先输出整段话，再一个一个单词蹦出来"。
+    if (ts && (Date.now() - ts > 1200)) return false;
+    if (ts && __lastProgressTs && ts < __lastProgressTs) return false;
+    if (ts) __lastProgressTs = ts;
+  } else if (ts && ts > __lastProgressTs) {
+    __lastProgressTs = ts;
+  }
   if (ts > __ttsLastAt) __ttsLastAt = ts;
   var playing = !!tts.playing, speaking = !!tts.speaking;
+  // 【2026-11-08 二次修 —— 打断即时冻结（不等 1s 轮询的 interruptAt）】
+  // 打断时 app.js 的进度帧会带 interrupting:true。此时 playing/speaking 已
+  // 归零，若走下面"轮末终态补齐"分支，会把刚被打断的台词刷成整句 ——
+  // 用户要的是"打断时停在那一个词"。这里优先处理打断标记。
+  //
+  // 【2026-12-05 二修 —— 打断后【只显示已说内容】（推翻同日"完整显示"方案）】
+  // 用户原话："不要完整显示，只显示已经说的内容，不显示还没说的内容…重新
+  // 阅读自己在哪儿被打断了，也就是说，只知道自己说出来的内容，而不是想出来的
+  // 内容。" 打断瞬间抓【打断边界】（__tryBuildCut）：正在逐词的行冻结在
+  // "已说出的最后一个词"，没播到的行继续 hold —— 想出来的内容一律不显示。
+  // 打断锁的作用是"防止新一轮进度串台"；5s 续说真的开播（新 segToken）时解锁。
   if (tts.interrupting){
+    __sawInterruptAt = Date.now();
     if (__typer.idx >= 0 && !__typer.frozen){
       __typer.frozen = true;
       __typer.pendingRender = false;
       __ttsInterruptLock = true;
       __ttsInterruptLockAt = Date.now();
     }
+    // —— 抓打断边界（只抓一次）：这是"重新阅读自己在哪儿被打断了" ——
     if (!__cut && tts.live){
       __tryBuildCut(lines, tts.live);
     }
-    return __progressMoved();   
+    return __progressMoved();   // 打断也是"有效推进"
   }
+  // 【2026-11-08 三修】speaking=true 也要开闸门：TTS 合成/排队期
+  // playing=false 但整轮已启动，日志此时往往已落盘 N 句。若只认 playing，
+  // 闸门没开 → paint 把这些"还没播到"的句子全部整行显示 = 整段先闪出来。
   if (playing || speaking) __quietSince = 0;
   if ((playing || speaking) && !__liveMismatch) __ttsEverPlaying = true;
+  // 【2026-11-21 修】打断锁必须会过期：旧版只在新一段开播时才解除，
+  // 若下一轮是同文本/没有新进度，锁会一直挂着，打字机永久停在被打断那句，
+  // 后续新台词全被当成'未播行'压在 hold 里 —— 表现就是字幕不再更新。
+  // segToken 驱动下，新段推进不再依赖"段变了+playing"的文本判断，锁只按时间过期。
+  // 【2026-12-05 二修】新 segToken 真开播（5s 续说原句 / 新一轮）也立刻解锁：
+  // 续说要把没说完的那句【真的说出来】，说出来就该显示 —— 与"没说的不显示"不冲突。
   if (__ttsInterruptLock && Number(tts.segToken || 0) && Number(tts.segToken || 0) !== __lastSegToken && (playing || speaking)) {
     __ttsInterruptLock = false;
   }
@@ -968,69 +1614,132 @@ function __applyTtsProgress(tts, lines){
   }
   if (__ttsInterruptLock) return false;
 
+  // 【字幕顺序护栏】我最新一句话的行号：它之前的 neuro 行都属于上一轮。
+  // 新一段语音绝不能落回去（否则就是"她的话跑到我说的话前面"）。
+  // 【2026-11-29】这里提前算出来 —— 下面的 live 镜像路径要靠它划"本轮"范围。
   var lastUserIdx = -1;
   for (var _lu = lines.length - 1; _lu >= 0; _lu--){
     if (__isUserLine(lines[_lu])) { lastUserIdx = _lu; break; }
   }
   var neuro = [];
   for (var i = 0; i < lines.length; i++){
-    if (/^\[.*\] neuro:/.test(lines[i])){
-      neuro.push({ idx: i, body: lines[i].replace(/^\[.*\] neuro:\s*/, '') });
+    // 【2026-12-12 修】与 lineClass(687) 的行型判定对齐：工具轮次的日志行
+    // 是 neuro(识图)/neuro(终端) 这类变体。旧正则只认裸 neuro: —— 这些行
+    // 掉出本轮 spans → roundNorm 缺了一段 → live 对不上前缀 → 走失配分支
+    // 整行蹦出。这正是"她在做终端操作时聊天框和粉色字幕不同步"的成因。
+    if (/^\[.*\] neuro(\([^)]*\))?:/.test(lines[i])){
+      neuro.push({ idx: i, body: lines[i].replace(/^\[.*\] neuro(\([^)]*\))?:\s*/, '') });
     }
   }
   if (!neuro.length) return false;
 
+  // 新一轮（出现了新的用户行）→ 清掉上一轮留下的"失配"状态。
+  // 失配只在"当前这轮文本与 live 对不上"时成立（典型：这一轮被翻译过）。
   if (lastUserIdx !== __mismatchAtUser){
     __liveMismatch = false;
     __mismatchAtUser = lastUserIdx;
+    // 【2026-12-05 二修】打断边界【不随轮次清除】：没说出口的内容（想出来的）
+    // 永远不显示 —— 新一轮开始后那些行仍按边界判 hold/前缀，绝不整行放出来。
+    // 边界只在"续说真的把后半段播出来"时按 liveLen 增长（说出来才显示）。
   }
+  // ===== live 镜像快路径：与粉色字幕完全同源，零文本匹配 =====
+  // 返回 null 表示 live 还不可用（还没开口 / 老 bridge），回落到旧 segToken 路径。
+  // 【注意】即使 __liveMismatch 为 true 也要继续调用：用户点「原文」把行文本恢复成
+  // 原文后，live 又能对齐上，这里会自己把 mismatch 清掉并恢复逐字。
   var _lm = __applyLiveMirror(tts, lines, neuro, lastUserIdx, playing);
   if (_lm !== null) return _lm;
+  // 【2026-12-13】没有 live 数据时，不再走任何文本匹配/segToken 猜测：
+  // 那些路径正是字幕反复错位、对不上的来源（两套切句器各算各的）。
+  // 宁可整行显示，也不做逐字猜测。live 存在时上面的镜像就是唯一逻辑。
+  if (tts.live) return false;
+  __ttsEverPlaying = false;
+  __typer.frozen = true;
+  __typer.pendingRender = false;
+  return false;
 
+  // 【轮末终态】本轮已说完：只把【当前确实在播的那一行】补齐，绝不碰新行。
+  // 旧版无差别 shown=words.length，是"整段先出来"的第二个来源。
   if (!speaking && !playing){
     if (!__quietSince) __quietSince = Date.now();
+    // 【2026-12-05 二修】打断过的轮次永不"补齐/放行"：没说出口的内容
+    // （想出来的）不显示 —— 轮末补齐会把打断行的后半截刷出来，必须挡住。
     if (__cut) return false;
+    // 【2026-12-12】看到过打断帧 → 这一轮一律不放行。
+    // 即便边界没抓成（live 为空/上一轮残留），也宁可她的话停在断点，
+    // 绝不把"想出来但没说出口"的整段刷出来（用户明确要求）。
+    // 120s 上限只是防"某一轮音频异常"把字幕永久冻死。
+    if (__sawInterruptAt && (Date.now() - __sawInterruptAt) < 120000) return false;
     if (__typer.mode === 'tts' && __typer.idx >= 0 && !__typer.frozen
         && __typer.idx < lines.length){
       __typer.shown = __typer.words.length;
       __typer.frozen = true;
       __typer.pendingRender = false;
-      return __progressMoved();   
+      // 【2026-11-08 三修】闸门保持开启（不清 __ttsEverPlaying）：
+      // 轮末清掉会在"下一轮日志先落盘、语音还没开口"这个窗口重新
+      // 把新台词整段刷出来，正是用户反复报的现象。历史行由 frozen
+      // 自动整行显示，无需关闸门。
+      return __progressMoved();   // 轮末补齐也是有效推进
     }
+    // 【2026-11-29】静默满 1.5s = 本轮真的结束了（不是段间合成间隙）。
+    // 这时把还没播到的行放出来：打断/静音/压缩替换都会留下这类行，
+    // 不放开就要等 12s 看门狗，用户看到的就是"话说完字幕断在中间"。
+    // 为什么是 1.5s 而不是立刻：段间合成间隙 playing/speaking 会短暂为 false，
+    // 立刻关闸会让后面的行先整段冒出来、新段一开始又缩回去 = "闪一下全蹦"。
+    // 【2026-12-05 二修】"打断"不在放行名单里（上方 __cut 已挡）：
+    // 普通说完的轮次照旧放行，被打断的轮次继续 hold —— 没说的不显示。
     if (__ttsEverPlaying && (Date.now() - __quietSince) > 1500){
       __ttsEverPlaying = false;
       return true;
     }
-    return false;   
+    return false;   // 没有正在播的行 → 什么都不做（新行保持隐藏）
   }
   var frac = Math.min(1, Math.max(0, Number(tts.frac) || 0));
   var segToken = Number(tts.segToken || 0);
   var target = null;
 
+  // ===========================================================================
+  // 【2026-11-21 根治：按粉色字幕机制重构 streaming】
+  // 粉色字幕：_segToken 逐段递增；frac = _curSegRevealed/_curSegTotal 直接驱动逐字
+  // 揭示；无文本匹配、无游标状态机。聊天房照搬：
+  //   ① segToken 变化 = 新段开始 → 上一段所在行补齐整行，游标【顺序推进】到
+  //      下一条未播 neuro 行。彻底删掉 seg 归一化模糊匹配 + 一长串 fallback ——
+  //      后端按句切分/清洗与前端 TTS 切句必然不一致，文本匹配几乎必失败，
+  //      旧代码 fallback 到"没有新行就 return false"→ 游标卡死、字幕永久停更。
+  //   ② 同一段后续帧保持当前游标；shown 由 frac 单调决定，进度快慢=揭示快慢。
+  //   ③ 没有 segToken（老 bridge / 1s 轮询快照）时回落旧文本匹配，保持向后兼容。
+  // ===========================================================================
   if (segToken > 0){
     if (segToken !== __lastSegToken){
       __lastSegToken = segToken;
+      // 新段 = 上一段播完：先补齐上一行（防 frac 0.99→1.0 被源端节流吞掉后留半句），
+      // 再把游标推进到下一条 neuro 行。打断冻结的行不补齐 —— 保留"停在那一个词"。
       if (__typer.idx >= 0 && __typer.mode === 'tts' && __typer.idx < lines.length
           && !__typer.frozen){
         __typer.shown = __typer.words.length;
         __typer.frozen = true;
       }
       var base = (__typer.idx >= 0) ? __typer.idx : -1;
-      if (lastUserIdx > base) base = lastUserIdx;   
+      if (lastUserIdx > base) base = lastUserIdx;   // 护栏：不落回用户行之前
       for (var q = 0; q < neuro.length; q++){
         if (neuro[q].idx > base){ target = neuro[q]; break; }
       }
     }
     if (!target && __typer.idx >= lastUserIdx){
+      // 同段后续帧 / 新段但新行还没落盘 → 保持当前游标（绝不卡死、也不乱跳）
+      // 护栏：游标若已在用户行之前（上一轮遗留），宁可这一帧不推进，
+      // 也不能把新内容灌到旧行上 —— 那正是"她的话跑到我说的话前面"。
       for (var z = 0; z < neuro.length; z++){
         if (neuro[z].idx === __typer.idx){ target = neuro[z]; break; }
       }
     }
   } else {
+    // ---- 兼容兜底：无 segToken 时沿用旧的 seg 文本模糊匹配 ----
     var seg = String(tts.seg || '');
     var ns = __normSpeech(seg);
     if (ns.length >= 2){
       for (var j = neuro.length - 1; j >= 0; j--){
+        // 护栏：跳过用户最新一句话之前的行（上一轮遗留），
+        // 否则本轮的文本可能匹配到上一轮的台词 → 字幕跑到用户消息上面。
         if (lastUserIdx >= 0 && neuro[j].idx < lastUserIdx) continue;
         var nb = __normSpeech(neuro[j].body);
         if (nb && (nb.indexOf(ns) >= 0 || ns.indexOf(nb) >= 0)){ target = neuro[j]; break; }
@@ -1046,22 +1755,31 @@ function __applyTtsProgress(tts, lines){
     }
     if (!target){
       var base2 = (__typer.idx >= 0) ? __typer.idx : -1;
-      if (lastUserIdx > base2) base2 = lastUserIdx;  
+      if (lastUserIdx > base2) base2 = lastUserIdx;  // 护栏：同一条兜底路径
       for (var q2 = 0; q2 < neuro.length; q2++){
         if (neuro[q2].idx > base2){ target = neuro[q2]; break; }
       }
     }
   }
+  // 【2026-11-21 字幕根治 —— 治"时有时无"】live 兜底定位：
+  // segToken 顺序推进在"落盘快于播放 / 清洗切句不一致 / 行错位"时会把游标卡死
+  // （target 找不到 → 下面 return false → 字幕永久 hold、一片空白）。
+  // live = 粉色字幕此刻显示的完整累积文本（权威、零换算）。用它做归一化
+  // "累积前缀"定位，把游标拉回正确行；定位不到才回落到 return false。
+  // 同时算出"当前行已揭示的归一化字符数" liveInRow，供下方 shown 换算用。
   var live = String(tts.live || '');
   var liveNorm = live ? __normSpeech(live) : '';
-  var liveInRow = -1;   
+  var liveInRow = -1;   // 当前行已揭示的归一化字符数（-1 = 未用 live 驱动）
   if (!target && liveNorm){
     var accN = '';
     for (var _lv = 0; _lv < neuro.length; _lv++){
+      // 护栏：live 是本轮的累积文本，累加基准也必须从本轮起算，
+      // 否则跨轮拼接后前缀对不上，live 定位永远失效。
       if (lastUserIdx >= 0 && neuro[_lv].idx < lastUserIdx) continue;
       var _bn = __normSpeech(neuro[_lv].body);
       if (!_bn) continue;
       var _accNext = accN + _bn;
+      // live 是这一行累积的【前缀】→ live 推进到了这一行（可能是完整，也可能半截）
       if (_accNext.indexOf(liveNorm) === 0 && liveNorm.length >= accN.length){
         target = neuro[_lv];
         liveInRow = Math.max(0, liveNorm.length - accN.length);
@@ -1070,15 +1788,17 @@ function __applyTtsProgress(tts, lines){
       accN = _accNext;
     }
   } else if (liveNorm && target){
+    // 已有 target（segToken 定位成功），但仍可用 live 精确算出当前行已揭示的归一化字符数。
     var _preN = '';
     for (var _pv = 0; _pv < neuro.length; _pv++){
       if (neuro[_pv].idx >= target.idx) break;
-      if (lastUserIdx >= 0 && neuro[_pv].idx < lastUserIdx) continue;  
+      if (lastUserIdx >= 0 && neuro[_pv].idx < lastUserIdx) continue;  // 护栏：跳过旧轮
       var _pb = __normSpeech(neuro[_pv].body);
       if (_pb) _preN += _pb;
     }
     var _tn = __normSpeech(target.body);
     if (_tn && liveNorm.length >= _preN.length){
+      // live 的尾部 = 当前行已揭示部分（live 累积了前面行 + 当前行的前 N 字符）
       liveInRow = Math.max(0, Math.min(_tn.length, liveNorm.length - _preN.length));
     }
   }
@@ -1087,17 +1807,24 @@ function __applyTtsProgress(tts, lines){
   var words = __splitWords(target.body);
   var shown;
   if (!playing && frac < 0.02){
+    // 语音还没开口（后端日志已落盘、音频在合成/排队）→ 0 词，杜绝"提前渲染"
     shown = 0;
   } else if (liveInRow >= 0){
+    // 【2026-11-21 字幕根治】live 优先：用"当前行已揭示的归一化字符数 / 该行归一化总长"
+    // 作为揭示比例，精确、单调、零段间残留。彻底摆脱 frac 在段间/打断/流式下的竞态。
     var _tn2 = __normSpeech(target.body);
     var _tf = _tn2 && _tn2.length > 0 ? Math.min(1, liveInRow / _tn2.length) : frac;
     shown = __shownByCharFrac(words, _tf);
   } else {
+    // 播放中：按【字符进度】换算成块数，与粉色字幕同源
     shown = __shownByCharFrac(words, frac);
   }
+  // 单调保护：同一行的 shown 只增不减（帧抖动 / 段重置不会让字幕回跳）
   var sameLine = (__typer.idx === target.idx && __typer.mode === 'tts'
-                  && __typer.body === target.body);   
+                  && __typer.body === target.body);   // 行号会跨轮复用，必须比文本
   if (sameLine && shown < __typer.shown) shown = __typer.shown;
+  // 【2026-11-29】必须补齐：中文一行二三十块，曲线尾部常常停在 0.97，
+  // 不补齐就会永远差最后两三个字不显示（用户报"话没说完字幕就断了"）。
   var frozen = (shown >= words.length);
   if (sameLine && __typer.shown === shown && __typer.frozen === frozen) return false;
   __typer = { idx: target.idx, words: words, body: target.body, shown: shown, frozen: frozen,
@@ -1105,9 +1832,17 @@ function __applyTtsProgress(tts, lines){
   return __progressMoved();
 }
 var __lastProgressTs = 0;
+// 【2026-11-21 二次修 —— 字幕永久 hold 的最后一环】"进度【真的推动了打字机】"
+// 的最后时刻。看门狗/游标逃生舱只认这个时间戳：进度帧来得再勤，只要 seg
+// 定位失败、shown/idx 都没动，就不算有效进度 —— 否则 __ttsLastAt 被无限刷新，
+// 未播行永远停在 hold（空占位），表现就是"进度桥活着、字幕却死了"。
 var __lastEffectiveProgressAt = 0;
 function __progressMoved(){ __lastEffectiveProgressAt = Date.now(); return true; }
 
+// 作用：算出当前这条 neuro 行"该显示到哪"的字符串。
+// 【2026-11-29 修】旧版 `words.slice(0,shown).join(' ')` —— 中文块之间被塞空格，
+// 与原文不一致（显示错位），且让 paint 的 textContent 比对永远失败。
+// 现在按块记录的原文结束位置直接 slice：显示出来的永远是原文的一个真前缀。
 function __typingText(){
   var toks = __typer.words || [];
   var n = __typer.shown || 0;
@@ -1115,9 +1850,27 @@ function __typingText(){
   var end = toks[Math.min(n, toks.length) - 1].e;
   return String(__typer.body || '').slice(0, end);
 }
+// 作用：把某一行的显示模式算出来。
+//   full   = 整行显示（已播完 / 非 neuro / 未启用同步）
+//   typing = 只显示已说到的词（正在播）
+//   hold   = 占位但【不渲染文字】（日志已落盘、语音还没播到）
+// 【2026-11-08 二修】这是"先输出整段话、再逐词蹦"的根治点：
+// 后端逐句落盘远早于 TTS 播放，旧版 paint 把所有非 typing 的 neuro 行
+// 一律整行显示 → 一次收到 N 句就 N-1 句秒出整段，随后 TTS 进度把游标
+// 拉回、又从 0 词开始逐词，视觉上就是"整段闪一下再重打一遍"。
+// 【字幕顺序护栏】判断这一行是不是【用户说的话】。
+// 原版后端写 "cmd:"，开源版写 "user:" —— 两种前缀都认，
+// 否则护栏会因为匹配不上而恒为 -1，等于没有护栏。
+/*__SUBTITLE_ORDER_PATCH__*/
 function __isUserLine(s){ return /^\[.*\]\s*(?:cmd|user):/.test(String(s || '')); }
-function __lineMode(l, i, gating, lastUser){
+function __lineMode(l, i, gating, lastUser, abandoned){
   if (lineClass(l) !== 'neuro') return 'full';
+  // 【2026-12-05 二修 —— 打断后只显示已说内容（推翻同日"完整显示"方案）】
+  // 用户原话："不要完整显示，只显示已经说的内容，不显示还没说的内容"。
+  // 落在打断边界里的行按"已说出多少"渲染，且【跨轮也不放出来】：
+  //   full  = 整句已说出口（含续说真的播出来的）→ 正常显示
+  //   partial = 说出半句 → 只渲染已说出口的前缀（见 paint 的 'cut' 分支）
+  //   unsaid = 没说出口（想出来的内容）→ hold 空占位，永不渲染文字
   var _cs = __cutStateOf(i, l);
   if (_cs){
     if (_cs === 'full') return 'full';
@@ -1125,54 +1878,111 @@ function __lineMode(l, i, gating, lastUser){
     return (__typer.idx === i && !__typer.frozen && __typer.mode === 'tts')
       ? 'typing' : 'cut';
   }
+  // 【2026-12-19】本轮已放弃 TTS 同步（看门狗/逃生舱放行）→ 本轮台词整行显示，
+  // 不再因游标没推进而永久 hold（旧版就是这样一直空白到用户说下一句）。
+  if (abandoned && (lastUser < 0 || i > lastUser)) return 'full';
   if (!gating) {
+    // 无语音同步：只有 fixed 兜底打字机正在揭示的那一行保持逐词，
+    // 其余全部整行（纯文本对话 / TTS 桥不可用时字幕不能永远空着）。
     if (i === __typer.idx && !__typer.frozen && __typer.mode === 'fixed')
       return 'typing';
+    // 【2026-11-21 字幕根治 —— 治"闪一下全蹦出来"】
+    // 看门狗（12s 无进度 / 30s 游标不动）会把 __ttsEverPlaying 置 false → gating 关掉，
+    // 旧代码在这里把所有未播行一次性返回 'full'，视觉上就是"卡顿后整段全蹦"。
+    // 现在：只要游标曾被 TTS 进度真实驱动过（mode==='tts'），看门狗开闸也只放行
+    // "游标及之前"的行，游标之后尚未揭示的行【继续 hold】，等真实进度逐词推进。
+    // 纯文本对话（从未被 TTS 驱动，mode!=='tts'）不受影响，仍整行显示。
     if (__typer.mode === 'tts' && __typer.idx >= 0 && i > __typer.idx)
       return 'hold';
+    // 【2026-12-05 修"整段闪出再逐词"】后端落盘快于 TTS 首帧进度——
+    // chat_log 已有新台词但 __ttsEverPlaying 还没置 true（TTS 还在合成第一句），
+    // 旧代码在这里返回 'full' → 整段闪出，随后 TTS 开始再缩回逐词。
+    // 只要 TTS 桥存在（有实时进度链路），本轮新落盘的 neuro 行先 hold——
+    // 等真实进度逐词推进。12s 看门狗保证 TTS 永不启动时字幕不会永久空白。
     if (window.__neuroTts && lastUser >= 0 && i > lastUser && i > __typer.idx)
       return 'hold';
     return 'full';
   }
+  // 【字幕顺序护栏】排在我最新一句话之前的 neuro 行属于【已翻篇的上一轮】。
+  // 留着空占位会让新一轮语音灌进上一轮那行 —— 那行在我这句话上面，
+  // 表现就是"她的话出现在我说的话前面"。直接整行显示，占位消失。
   if (lastUser >= 0 && i < lastUser) return 'full';
-  if (__typer.idx < 0) return 'hold';        
-  if (i < __typer.idx) return 'full';        
+  if (__typer.idx < 0) return 'hold';        // 还没收到第一条播放进度 → 全部等
+  if (i < __typer.idx) return 'full';        // 这句之前已经播过 → 整行
   if (i === __typer.idx) return __typer.frozen ? 'full' : 'typing';
-  return 'hold';                             
+  return 'hold';                             // 还没播到 → 空占位
 }
 function paint(el, lines, key){
+  // 【2026-11-21 修 · 字幕停更】旧版 `if (__paused || hasSelection()) return;`
+  // —— 只要页面上留着一处文字选区（选中一句话去复制/翻译后没点掉），
+  // paint() 就整个不执行，新对话永远不出现，看起来就是"字幕突然不更新了"。
+  // 选区只该影响"别自动滚动/别推进打字机"，不该阻止渲染。
   var _sel = hasSelection();
   if (__paused) return;
   var sig = lines.join('\n');
   var contentChanged = (__lastContentSig[key] !== sig);
   __lastContentSig[key] = sig;
+  // 滚动状态只从 scroll 事件读取，不在渲染时独立计算
   var gating = (key === 'chat') && __ttsGating();
-  if (gating) {
-    var _lastNeuro = -1;
-    for (var _li = lines.length - 1; _li >= 0; _li--) {
-      if (/^\[.*\] neuro:/.test(lines[_li])) { _lastNeuro = _li; break; }
-    }
-    var _hasUnplayed = (_lastNeuro >= 0) &&
-      ((__typer.idx < 0) || (_lastNeuro > __typer.idx));
-    if (!__cut && __holdWatchdog(_hasUnplayed)) {
-      __ttsEverPlaying = false;    
-      gating = false;
-    }
+  // 【字幕顺序护栏】用户最新一句话的行号（供 _bridgeHolds 与 __lineMode 共用；
+  // 旧版在下面才赋值，_bridgeHolds 提前引用拿到 undefined → 兜底打字机抢跑）。
+  var lastUserIdx = -1;
+  for (var _u2 = lines.length - 1; _u2 >= 0; _u2--){
+    if (__isUserLine(lines[_u2])) { lastUserIdx = _u2; break; }
   }
+  // 【2026-11-08 三修·看门狗】存在"还没播到的行"，却长时间拿不到任何新进度
+  // （TTS 合成失败 / 进度桥断开 / 这一轮没有语音）→ 放弃本轮同步，台词整行显示。
+  // 【2026-12-19 修】旧版只在 gating=true 时跑看门狗，而 gating 一开始就是 false
+  // （本轮 TTS 从没启动过）→ 永远不释放；恢复后放行时又没标记"本轮已放弃"，
+  // __lineMode 仍按 mode==='tts' 把游标之后的行走 hold → 字幕空白直到用户说下一句
+  // （用户原话："他说的话不显示，要么是我说话之后上一句才开始显示"）。
+  var _lastNeuro = -1;
+  for (var _li = lines.length - 1; _li >= 0; _li--) {
+    if (/^\[.*\] neuro(?:\([^)]*\))?:/.test(lines[_li])) { _lastNeuro = _li; break; }
+  }
+  var _pendingRows = (_lastNeuro >= 0) && (_lastNeuro > __typer.idx) &&
+    (lastUserIdx < 0 || _lastNeuro > lastUserIdx);
+  var _rm = __roundMarker(lines);
+  var _abandoned = !!__holdAbandonUser && (__holdAbandonUser === _rm);
+  if (key === 'chat' && !__cut && !_abandoned && _pendingRows && __holdWatchdog(true)) {
+    __ttsEverPlaying = false;    // 等到下一次真实进度会重新置 true
+    gating = false;
+    __holdAbandonUser = _rm;     // 本轮整体放行，后续迟到帧不再缩回逐词
+    _abandoned = true;
+  }
+  if (key !== 'chat' || __cut || _abandoned || !_pendingRows) __holdWatchdog(false);
 
-  if (gating && _hasUnplayed && !__cut) {
+  // 【2026-11-21 根修 · 字幕永久 hold】旧看门狗只看"有没有新进度"——只要
+  // TTS 进度帧还在来（哪怕 seg 匹配不上任何行、游标根本没动），__holdSince
+  // 就被无限重置，新台词永远停在空占位，字幕一片空白。这正是"进度桥活着、
+  // 字幕却死了"的完整根因：旧看门狗防不了"活跃但失效"。
+  // 现在加一道【游标生存期】硬逃生舱：只要存在未播行，且游标
+  // （__typer.idx）长时间没推进过，无论进度帧来不来，都强制开闸——
+  // 把未播行整行放出来。下一次真实命中时 __applyTtsProgress 会自然接管。
+  if (gating && _pendingRows && !__cut) {
     var _now = Date.now();
+    // 【2026-11-21 二次修 —— 上一版逃生舱从没真正触发过】
+    // 旧版只有 `__typer.idx !== __holdCursorIdx` 时才初始化 __holdCursorAt；
+    // 而两者初值都是 -1，"从未命中过任何进度行"恰恰是最常见情形
+    // （后端按句落盘 / 前端 TTS 另一套切句 → seg 几乎必然失配）。
+    // 于是 __holdCursorAt 永远停在 0，30s 硬逃生舱形同虚设 → 未播行
+    // 永久 hold，字幕一片空白。这里改为：没起表就先起表，卡住才重起表。
     if (!__holdCursorAt || __typer.idx !== __holdCursorIdx) {
       __holdCursorIdx = __typer.idx;
       __holdCursorAt = _now;
     } else {
+      // 以"打字机真的动过"为准：正常播放时 __progressMoved() 每帧刷新，
+      // 长句逐词推进不会被误判；进度帧活跃却始终定位失败时计时一路走满，
+      // 强制开闸把台词整行放出来。下一次真实命中由 __applyTtsProgress 接管。
       var _lastMove = Math.max(__holdCursorAt || 0, __lastEffectiveProgressAt || 0);
       if ((_now - _lastMove) > __HOLD_MAX_MS) {
         __holdCursorAt = 0;
         __holdCursorIdx = -1;
         __ttsEverPlaying = false;
-        __lastProgressTs = 0;      
+        __lastProgressTs = 0;      // 允许下一次旧进度帧重新生效
         __lastEffectiveProgressAt = 0;
+        __holdAbandonUser = _rm;   // 本轮整体放行（迟到的同轮帧不再缩回逐词）
+        _abandoned = true;
         gating = false;
       }
     }
@@ -1181,8 +1991,14 @@ function paint(el, lines, key){
     __holdCursorIdx = -1;
   }
 
+  // 【2026-11-08 二修】只有"没有任何语音同步"时才用 fixed 打字机兜底。
+  // 语音活跃期完全交给实时进度定位游标，不再让 __typerStart 抢着接管新行
+  // （旧版它会把 mode 重置成 fixed、shown 归 0，造成字幕回跳）。
   if (key === 'chat' && contentChanged && !gating) {
     var ttsActive = (__typer.mode === 'tts' && !__typer.frozen);
+    // 【2026-12-05 修"整段闪出再逐词"】TTS 桥存在且本轮有 neuro 新行时，
+    // 不启动 fixed 兜底打字机——让它保持 hold 等真实 TTS 进度逐词推进。
+    // fixed 打字机会在 TTS 首帧到达前把台词先亮出来（整段闪出的另一来源）。
     var _bridgeHolds = false;
     if (!ttsActive && window.__neuroTts) {
       for (var _bh = 0; _bh < lines.length; _bh++) {
@@ -1196,23 +2012,32 @@ function paint(el, lines, key){
     }
   }
 
-  var lastUserIdx = -1;
-  for (var _u2 = lines.length - 1; _u2 >= 0; _u2--){
-    if (__isUserLine(lines[_u2])) { lastUserIdx = _u2; break; }
-  }
-  var modes = lines.map(function(l, i){ return __lineMode(l, i, gating, lastUserIdx); });
+  // 【结构签名】只包含"每行是什么模式 + 原文"，不含已揭示词数。
+  // 逐词推进时结构不变 → 只改一个 span 的 textContent，不再全量重建 DOM。
+  var modes = lines.map(function(l, i){ return __lineMode(l, i, gating, lastUserIdx, _abandoned); });
+  // 【2026-12-05 二修】打断边界【跨轮保留】：没说出口的内容在后续轮次里
+  // 仍然不显示（__lineMode 按边界判 hold/前缀）——不再"新一轮就整行放出来"。
   var structSig = lines.map(function(l, i){ return modes[i] + '|' + l; }).join('\n');
 
   if (__sig[key] !== structSig) {
+    // == 增量 DOM 更新：消除 innerHTML 全量重建造成的闪烁 ==
+    // 缓存已有子节点（首次用空数组）
     if (!el.__nodes) el.__nodes = [];
     var oldNodes = el.__nodes;
     var newNodes = [];
     var maxLen = Math.max(oldNodes.length, lines.length);
 
     for (var _i = 0; _i < maxLen; _i++) {
+      // 【2026-12-05 修"翻译后颜色改变"】lineClass 必须用【原文】判颜色，
+      // 不能用译文——译文可能丢掉 [时间] speaker: 前缀（整行被选中翻译时
+      // applyRange 用 dst 替换全部），或译文恰好含 error/失败/异常 等关键词
+      // 触发 err 红色。__rawChat 是未经翻译的原文，永远干净。
       var _rawL = (window.__rawChat && window.__rawChat[_i]) || lines[_i] || '';
       var cls = lineClass(_rawL);
       var mode = modes[_i];
+      // 【2026-12-05 二修 —— 只显示已说内容】'cut' = 这行只说了一半被打断：
+      // 只渲染【已说出口的前缀】（.partial 暗色），没说出口的后半截绝不显示。
+      // 想出来的内容（生成了没说的）同理：__lineMode 已判 hold，不进渲染。
       var _cutPrefix = (mode === 'cut') ? (__cutSpokenPrefix(_i, _rawL) || '') : null;
       var html;
       if (mode === 'hold') {
@@ -1221,13 +2046,24 @@ function paint(el, lines, key){
         html = '<div class="msg neuro"><span class="typing" id="__typing-live">'
           + esc(__typingText()) + '</span></div>';
       } else if (mode === 'cut') {
-        html = '<div class="msg neuro partial" title="后半段没有说出口，不显示">'
+        html = '<div class="msg neuro partial">'
           + esc(_cutPrefix) + '</div>';
+      } else {
+        if (!String(lines[_i] || '').trim()) {
+        html = '<div class="msg" style="display:none"></div>';
       } else {
         html = '<div class="msg ' + cls + '">' + esc(lines[_i] || '') + '</div>';
       }
+      }
       if (_i < oldNodes.length) {
         var old = oldNodes[_i];
+        // 快速判断：类名和文本内容相同则跳过
+        // 【2026-11-29 修】旧版把 expectText 拿去和 esc() 转义后的字符串比，
+        // 而 oldText 来自 textContent（原始字符）。行里只要出现 & < > 就永远
+        // 判"不相等"→ 每秒整行 replaceChild（越跑越费、字幕还会闪）。
+        // 现在两边都用【原始文本】口径；另外把 mode 记在节点上，
+        // typing ↔ full 切换（多/少一个 .typing 包裹）必须重建，不能因为
+        // 文本恰好相等就复用旧节点 —— 否则会停在旧状态（灰色/亮色不切换）。
         var oldText = old.textContent || '';
         var oldCls = old.className || '';
         var newCls = cls === '' ? 'msg' : 'msg ' + cls;
@@ -1248,6 +2084,7 @@ function paint(el, lines, key){
         el.replaceChild(replacement, old);
         newNodes.push(replacement);
       } else {
+        // 新行：追加
         var tmp = document.createElement('div');
         tmp.innerHTML = html;
         var node = tmp.firstChild;
@@ -1256,22 +2093,28 @@ function paint(el, lines, key){
         newNodes.push(node);
       }
     }
+    // 多余旧节点删除
     for (var _d = oldNodes.length - 1; _d >= lines.length; _d--) {
       if (oldNodes[_d].parentNode) el.removeChild(oldNodes[_d]);
     }
     el.__nodes = newNodes;
     __sig[key] = structSig;
-    if (__lastAtBottom && !__userScrolledUp && !_sel) el.scrollTop = el.scrollHeight;
+    // 智能滚动：只有"在底部且用户没在翻看往期"才跟随
+    if (__lastAtBottom && !__userScrolledUp) __pinChatBottom(el);
   } else {
+    // 结构没变：只更新正在逐词揭示的那一个节点（约 120ms 一次，开销极小）
     var typingIdx = modes.indexOf('typing');
     var node = (typingIdx >= 0 && typeof document.getElementById === 'function')
       ? document.getElementById('__typing-live') : null;
     if (typingIdx >= 0 && !node) {
+      // 外部重建过 DOM（节点被移除）→ 强制下一轮走全量重建
       __sig[key] = '';
     } else if (node) {
       var t = __typingText();
       if (node.textContent !== t) node.textContent = t;
     }
+    // 【2026-12-05 二修】'cut' 行的前缀会随续说（liveLen 增长）变长 —— 结构签名
+    // 不含前缀长度，必须在这里同步刷新，否则续说播出来了字幕还停在旧前缀。
     var cutIdx = modes.indexOf('cut');
     if (cutIdx >= 0 && el.__nodes && el.__nodes[cutIdx]) {
       var _cp = __cutSpokenPrefix(cutIdx, (window.__rawChat && window.__rawChat[cutIdx]) || lines[cutIdx] || '') || '';
@@ -1279,7 +2122,13 @@ function paint(el, lines, key){
     }
   }
 
+  // fixed 兜底（纯文本 / TTS 桥不可用）：每 tick 推进几个词，随后只改 span。
+  // 有选区时不推进：用户正在选字，别让文字在手指底下变化。
   if (!gating && !_sel && key === 'chat' && !__typer.frozen && modes.indexOf('typing') >= 0) {
+    // 【2026-11-29】块数变了：中文一行 20~40 块，而 tick 是 1 秒一次。
+    // 旧式 Math.round(len/14) 在 len=20 时算成 1 → 一秒一个字，一句话要 20 秒
+    // 才显示完（用户看到的就是"字幕慢半拍、跟不上"）。
+    // 改成 ceil(len/8)：长句也保证约 8 秒内揭示完，短句至少 1 块/Tick。
     var step = Math.max(1, Math.ceil(__typer.words.length / 8));
     __typer.shown = Math.min(__typer.words.length, __typer.shown + step);
     if (__typer.shown >= __typer.words.length) __typer.frozen = true;
@@ -1287,35 +2136,164 @@ function paint(el, lines, key){
       ? document.getElementById('__typing-live') : null;
     if (live) live.textContent = __typingText();
     if (!__typer.frozen) el._typingTick = true;
+    // 【2026-11-08 逐词跟随】正在逐词揭示时内容逐词变长：若用户在底部
+    // 且没在翻看往期，scrollTop 跟着走，保证新词始终可见。
     if (key === 'chat' && __lastAtBottom && !__userScrolledUp) {
-      el.scrollTop = el.scrollHeight;
+      __pinChatBottom(el);
     }
   }
+  // 【2026-12-19 修"字幕无法自动滚动"】任何一次重绘（新行、逐词揭示、
+  // live-mirror 覆盖、fixed 兜底）只要用户还在底部，都把视图贴到底。
+  // 旧版只在"结构签名变化"分支里滚一次，逐词变长那一路（else 分支）
+  // 从不滚动 —— 一行字幕换行/长出新词把内容撑出可视区后就停住不动了。
+  // 这里也不再受 _sel 限制：选过字没点掉时选区仍在，不该因此永久锁死跟随。
+  if (key === 'chat' && __lastAtBottom && !__userScrolledUp) __pinChatBottom(el);
   __typer.pendingRender = false;
 }
+// 【2026-12-18 数据甲板渲染】主进程 ChatRoom._tick 注入 dash：
+//   { log:[行...], mem:{facts,snippets,intent,count,factsTotal}, stat:[{k,v,tone}] }
+//   每块各自签名比对，内容没变不碰 DOM（避免滚动条被拉回顶部/闪烁）。
+window.__dashState = { logSig: null, memSig: null, statSig: null };
+window.__renderDash = function(d){
+  if (!d) return;
+  var st = window.__dashState;
+  // ---- 后台运行日志 ----
+  var lg = document.getElementById('dlog');
+  if (lg && Array.isArray(d.log)) {
+    var sig = d.log.join('\n');
+    if (sig !== st.logSig) {
+      st.logSig = sig;
+      var nearBottom = (lg.scrollHeight - lg.scrollTop - lg.clientHeight) < 40;
+      if (!d.log.length) {
+        lg.innerHTML = '<span class="dl-empty">暂无后台日志</span>';
+      } else {
+        lg.innerHTML = d.log.map(function(l){
+          var cls = 'dl-info';
+          if (/error|traceback|exception|失败|异常|fail/i.test(l)) cls = 'dl-err';
+          else if (/warn|警告|超时|timeout/i.test(l)) cls = 'dl-warn';
+          else if (/online|ready|已就绪|已启动|成功|started|ok\b/i.test(l)) cls = 'dl-ok';
+          else if (/探针|心跳/.test(l)) cls = 'dl-dim';
+          var m = /^(\[\d\d:\d\d:\d\d\])\s*(\[[^\]]+\])?\s*(.*)$/.exec(l);
+          if (m) {
+            return '<span class="dl-line"><span class="dl-dim">' + esc(m[1]) + '</span> ' +
+              (m[2] ? '<span class="dl-tag">' + esc(m[2]) + '</span> ' : '') +
+              '<span class="' + cls + '">' + esc(m[3]) + '</span></span>';
+          }
+          return '<span class="dl-line ' + cls + '">' + esc(l) + '</span>';
+        }).join('');
+        if (nearBottom) lg.scrollTop = lg.scrollHeight;
+      }
+    }
+    var lsub = document.getElementById('dlog-sub');
+    if (lsub) lsub.textContent = d.log.length + ' lines';
+  }
+  // ---- 上下文记忆 ----
+  var mm = document.getElementById('dmem');
+  if (mm && d.mem) {
+    var msig = JSON.stringify(d.mem);
+    if (msig !== st.memSig) {
+      st.memSig = msig;
+      var h = '';
+      if (d.mem.facts && d.mem.facts.length){
+        h += '<div class="dm-sec"><span class="dm-lbl">RESIDENT · 常驻事实</span>' +
+          d.mem.facts.map(function(f){ return '<div class="dm-turn">· ' + esc(f) + '</div>'; }).join('') +
+          '</div>';
+      }
+      if (d.mem.snippets && d.mem.snippets.length){
+        h += '<div class="dm-sec"><span class="dm-lbl">RECENT · 最近记忆</span>' +
+          d.mem.snippets.map(function(s){
+            return '<div class="dm-turn"><b>' + esc(s.ts) + '</b> ' + esc(s.text) + '</div>';
+          }).join('') + '</div>';
+      }
+      if (d.mem.intent){
+        h += '<div class="dm-sec"><span class="dm-lbl">INTENT · 当下意向</span>' +
+          '<div class="dm-txt">' + esc(d.mem.intent) + '</div></div>';
+      }
+      mm.innerHTML = h || '<span class="dm-empty">暂无记忆</span>';
+    }
+    var msub = document.getElementById('dmem-sub');
+    if (msub) msub.textContent = (d.mem.factsTotal || 0) + ' facts · ' + (d.mem.count || 0) + ' frags';
+  }
+  // ---- 运行数据 ----
+  var ds = document.getElementById('dstat');
+  if (ds && Array.isArray(d.stat)) {
+    var ssig = JSON.stringify(d.stat);
+    if (ssig !== st.statSig) {
+      st.statSig = ssig;
+      ds.innerHTML = d.stat.map(function(r){
+        return '<div class="statrow"><span class="st-k">' + esc(r.k) + '</span>' +
+          '<span class="st-v"><span class="' + esc(r.tone || '') + '" title="' + esc(r.v) + '">' +
+          esc(r.v) + '</span></span></div>';
+      }).join('');
+    }
+    var ssub = document.getElementById('dstat-sub');
+    if (ssub) ssub.textContent = d.stat.length + ' rows';
+  }
+};
 var __lastContentSig = {};
 window.__render = function(p){
+  // 【2026-11-07 逐词打字机·打断停驻】主进程在 payload 里带最近打断时间戳。
+  // 打断发生在打字机揭示中途 → 立刻冻结在当前位置（用户要求"打断时停在那词"）。
+  //
+  // 【2026-12-05 改 —— 打断后【完整显示】】
+  // 旧行为：这里只冻结游标 + 上打断锁 → 本轮后面的行永远 hold → 用户只看得到
+  // 打断之前的内容，而模型那边知道自己输出了全部 → 认知错位 → 误解。
+  // 新行为：冻结只针对【打字机游标】（防止新一轮进度串台），【不再阻止本轮
+  // 其他行显示】。真正的"完整显示"由 __cut（打断边界）驱动 ——
+  // __cut 一旦建立，__lineMode 对本轮所有行返回 full。
+  // 这里若还没建立 __cut（轮询先于 tts 进度帧到达），就补一次：轮询 payload
+  // 里的 p.tts 带着 live（已说出的累积文本），可以立刻算出边界。
   if (p && p.interruptAt && !__typer.frozen && __typer.idx >= 0) {
     var started = __typer._startedAt || 0;
     if (p.interruptAt >= started) {
       __typer.frozen = true;
       __typer.pendingRender = false;
+      // 【2026-11-08 打断锁】TTS 随即 stop，若不锁住，后续进度推送会把
+      // 台词补齐成整句 —— 用户要的是"停在被打断的那个词"。
+      // 【2026-11-21】记下加锁时刻：锁必须会过期，不能永久冻住字幕。
+      // 【2026-12-05】锁的作用降级为"防串台"，不再决定"显不显示本轮内容"。
       __ttsInterruptLock = true;
       __ttsInterruptLockAt = Date.now();
     }
   }
   var lines = p.chat || [];
+  // 【2026-12-05】轮询先到、tts 进度帧还没到时，用 p.tts.live 抢先建边界，
+  // 让"打断后完整显示"不依赖实时桥的时序。
   if (!__cut && p && p.tts && p.tts.live){
     __tryBuildCut(lines, p.tts.live);
   }
+  window.__rawChat = lines;   // 缓存未经翻译的原文（供「原文」按钮立即恢复）
+  // 【2026-11-08 二修】实时进度由 preload 桥每 120ms 推送（见下方 onProgress）。
+  // 主进程注入的 p.tts 只是【页面刚加载 / 实时桥还没就绪】时的兜底，
+  // 不能每 1 秒无条件覆盖实时进度：否则轮询用旧快照把游标拉回，
+  // 字幕会周期性回跳、看起来就是"卡顿 + 重新打一遍"。
   if (p && p.tts){
+    // 【2026-11-07 v5 闸门兜底】实时 tts:progress 桥若因窗口重建/加载时序错过，
+    // __ttsEverPlaying 会一直 false，未播台词就被整段刷出来（用户报"后面已经有
+    // 句子了，是他同时发出但还没说的"）。1s 轮询里也有新鲜进度，用它开闸门。
     if ((p.tts.playing || p.tts.speaking) && !__ttsEverPlaying) __ttsEverPlaying = true;
+    __rememberTtsFrame(p.tts, lines);
     if (!__ttsLive()) __applyTtsProgress(p.tts, lines);
   }
-  window.__rawChat = lines;   
+  // 【2026-12-19】新行刚到（上一 tick 之后落盘）→ 用缓存的最近一帧重放，
+  // 对齐这一轮已经说出口的内容；不用等下一刻进度帧（可能已经播完不发了）。
+  try { window.__reapplyTtsFrame(lines); } catch (e) { /* 忽略 */ }
+  // 【2026-11-15 翻译覆盖层】主进程每 1 秒用后端原始 chat_log 覆盖 lines，
+  // 会把刚翻译的译文冲回原文（用户报"翻译一下又变回来"）。这里在覆盖后
+  // 重新套用 __xlateOverlay 里的译文替换，让译文持久保留。
   if (typeof window.__applyXlate === 'function') lines = window.__applyXlate(lines);
   window.__lastChat = lines;
   paint(document.getElementById('chat'), lines, 'chat');
+  // 【2026-11-08 退出显性输出】CLOSE NEURO 的分阶段播报覆盖对话区。
+  // 用独立签名，不参与打字机；窗口保留到整个桌宠退出，用户能看着流程走完。
+  //
+  // 【2026-11-08 修 —— "聊天房里看不到我们的对话"】
+  // 覆盖层 .exitbody 是 position:absolute + inset:30px 0 0 0 + z-index:5，
+  // 一旦 display:block 就会盖住整片 #chat。旧逻辑"exitLines 非空即显示"，
+  // 而主进程启动时会把【上次退出报告】一并推进 _exitLines 供 SYSTEM LOG 回显
+  // → 覆盖层从启动第一秒就打开 → 对话区被完全遮住（对话其实一直在正常渲染）。
+  // 这里再加一道闸：只有【本次会话的退出流程真正开始】的播报才触发覆盖层，
+  // "上次退出时的记录"这类回显既不显示、也不当作退出流程的标志。
   var ex = document.getElementById('exitlog');
   var exLines = (p.exitLines || []).filter(function(l){
     return String(l).indexOf('上次退出时的记录') < 0;
@@ -1341,9 +2319,16 @@ window.__render = function(p){
   document.getElementById('s2').textContent = p.vision ? (p.visionModel || 'watching') : 'idle';
   document.getElementById('s3').textContent = (p.frames == null ? '--' : p.frames)
       + ' / obs ' + (p.observations == null ? '--' : p.observations);
+  // 【2026-12-18 数据甲板】日志 / 记忆 / 运行数据
+  if (p.dash) { try { window.__renderDash(p.dash); } catch(e) {} }
 };
+// 按钮：PERSONA SET（拟人程度）+ CLOSE。document.title 当信令通道（零依赖）。
+// 【2026-11-07 修】title 后缀带时间戳：连续发同一条信令（如再次 CLOSE）时
+// title 若不变，page-title-updated 事件不会触发 → 主进程收不到 → 关不掉桌宠。
 function __send(cmd, arg){ document.title = '__NEURO_ROOM__:' + cmd + ':' + arg + ':' + Date.now(); }
 
+// 【2026-11-14 翻译按钮】剪贴板兜底：Electron 部分场景 navigator.clipboard 受限，
+// 用临时 textarea + execCommand('copy') 兜底，保证复制一定成功。
 function __fallbackCopy(text){
   try {
     var ta = document.createElement('textarea');
@@ -1353,13 +2338,20 @@ function __fallbackCopy(text){
     ta.select();
     document.execCommand('copy');
     document.body.removeChild(ta);
-  } catch (e) {   }
+  } catch (e) { /* 复制失败不阻塞 */ }
 }
+// 主进程回显当前拟人程度（did-finish-load 后注入）
 window.__setPersonaValue = function(v){
   var input = document.getElementById('persona');
   if (input) input.value = (v == null ? '' : Number(v).toFixed(2));
 };
 
+// =====================================================================
+// 【2026-11-07 六板块】终端：与后台窗口同一套逻辑（console.html 移植）
+//   preload（console-preload.js）暴露 window.__neuroTerm：
+//   start / write / kill / isRunning / onData / onExit。
+//   同一个 PowerShell 由主进程持有，输出广播给后台 + 聊天房两个窗口。
+// =====================================================================
 var ANSI_COLORS = {
   30:'#5a6a8a',31:'#c08080',32:'#4a9060',33:'#5f5036',34:'#6e8fbf',
   35:'#9a7a9a',36:'#4e8f8f',37:'#9aa8c8',
@@ -1378,6 +2370,7 @@ function termSetState(running){
 function termAppend(text){
   if (!text) return;
   text = _ansiBuf + String(text); _ansiBuf = '';
+  // 尾部可能是跨块的残片 ANSI 序列，保留到下一块再拼
   var idx = text.lastIndexOf('\x1b');
   if (idx >= 0){
     var rest = text.slice(idx);
@@ -1387,15 +2380,15 @@ function termAppend(text){
     }
   }
   if (!text) return;
-  if (/\x1b\[[0-9;]*[23J]/.test(text)) termOut.innerHTML = '';  
+  if (/\x1b\[[0-9;]*[23J]/.test(text)) termOut.innerHTML = '';  // cls/clear 清屏
   termOut.insertAdjacentHTML('beforeend', ansiToHtml(text));
-  while (termOut.childNodes.length > TERM_MAX_NODES){           
+  while (termOut.childNodes.length > TERM_MAX_NODES){           // 防内存膨胀
     termOut.removeChild(termOut.firstChild);
   }
   termOut.scrollTop = termOut.scrollHeight;
 }
 function ansiToHtml(t){
-  var parts = t.split(/\x1b\[([0-9;]*)m/);   
+  var parts = t.split(/\x1b\[([0-9;]*)m/);   // 文本, 码, 文本, 码, ...
   var html = '', fg = null, bold = false, close = [];
   for (var i = 0; i < parts.length; i++){
     if (i % 2 === 0){ html += esc(parts[i]); continue; }
@@ -1414,7 +2407,7 @@ function ansiToHtml(t){
   while (close.length) html += close.pop();
   return html;
 }
-function termEcho(cmd){   
+function termEcho(cmd){   // 本地回显命令（textContent 自动转义，不走 ANSI 通道）
   var d = document.createElement('span');
   d.className = 't-cmd';
   d.textContent = (__termMode === 'cpp' ? 'CPP> ' : 'PS> ') + cmd;
@@ -1422,8 +2415,11 @@ function termEcho(cmd){
   termOut.appendChild(document.createTextNode('\r\n'));
   termOut.scrollTop = termOut.scrollHeight;
 }
+// 【2026-11-07 C++ 编译模式】当前终端模式：'ps'（PowerShell）或 'cpp'（编译运行）
 var __termMode = 'ps';
+// CPP 模式的多行源码缓冲：单行直接提交；以 #if/#include 等开头的累积多行，空行或 EOF 提交
 var __cppBuf = '';
+// 【作用】把一条终端命令交给共享 PowerShell；不负责回显（由调用方 termEcho 做）。
 function __psWrite(cmd){
   var t = window.__neuroTerm;
   if (!t){ termAppend('[neuro] 终端桥未加载。\r\n'); return; }
@@ -1440,6 +2436,10 @@ function __psWrite(cmd){
     }
   });
 }
+// 【作用】C++ 模式底部输入栏（2026-11-07 v5：之前被 disabled，用户报"没法输入"）。
+//   · 有正在运行的 C++ 程序（cin/scanf）→ 写进它的 stdin；
+//   · 没有程序在跑 → 当终端命令走 PowerShell（可手动执行 exe / dir / g++ 等）。
+//   C++ 源码仍然只在上方面板写，底部栏不再累积源码（避免和注入的代码串味）。
 function cppTermInput(cmd){
   var bridge = window.__neuroCpp;
   if (!bridge || typeof bridge.stdin !== 'function'){ __psWrite(cmd); return; }
@@ -1457,9 +2457,16 @@ function termSubmit(){
   if (__termMode === 'cpp'){ cppTermInput(cmd); return; }
   __psWrite(cmd);
 }
+// =====================================================================
+// 【2026-11-07 C++ 编译模式】
+//   输入行 → 走 __neuroCpp.compile()：主进程 g++ 编译并运行，输出回终端。
+//   单行源码（"Hello" 等）直接编译；多行源码（函数/类）以 # 开头行开始累积，
+//   在空行回车时提交编译（避免每条语句都编译一次）。
+// =====================================================================
 function cppSubmit(cmd){
+  // 累积模式：以 #include/#define/#pragma 等开头的行进入多行缓冲
   if (__cppBuf){
-    if (cmd === ''){                 
+    if (cmd === ''){                 // 空行 = 提交缓冲
       var code = __cppBuf;
       __cppBuf = '';
       termEcho('// CPP 源码 ↓\r\n' + code);
@@ -1468,20 +2475,22 @@ function cppSubmit(cmd){
       else termAppend('[neuro] C++ 桥未加载（preload 缺失）。\r\n');
       return;
     }
-    __cppBuf += '\n' + cmd;          
+    __cppBuf += '\n' + cmd;          // 继续累积
     termAppend('  · 已加入 ' + cmd.length + ' 字（空行回车 = 编译）\r\n');
     return;
   }
   if (/^\s*#(include|define|pragma|if|ifdef)/.test(cmd)){
-    __cppBuf = cmd;                  
+    __cppBuf = cmd;                  // 开始多行源码
     termAppend('\r\n[neuro] C++ 多行模式：继续输入，空行回车编译。\r\n');
     return;
   }
+  // 单行 C++（如 "std::cout<<1;"）直接编译
   termEcho('// CPP: ' + cmd);
   termAppend('\r\n[neuro] 编译运行单行 C++...\r\n');
   if (window.__neuroCpp) window.__neuroCpp.compile(cmd);
   else termAppend('[neuro] C++ 桥未加载（preload 缺失）。\r\n');
 }
+// 【2026-11-08 面板化】上方面板源码 → 直接编译（Ctrl+Enter / ▶ RUN / ⚙ DEBUG）
 function cppEditorSubmit(mode){
   var ed = document.getElementById('cppeditor');
   if (!ed) return;
@@ -1508,11 +2517,19 @@ function __bindMode(){
     cppBtn.className = 'modebtn' + (m === 'cpp' ? ' on' : '');
     hint.textContent = m === 'ps' ? 'PowerShell' : 'C++ 编译';
     ps.textContent = m === 'ps' ? 'PS>' : 'CPP>';
+    // 【2026-11-08 面板化】用户要求：C++ 代码在上方面板输入，不在底部操作栏。
+    // CPP 模式：源码编辑器显示在 termout 上方，底部输入栏隐藏停用；
+    // PS 模式：编辑器隐藏，底部输入栏恢复。
     if (editor) editor.className = m === 'cpp' ? 'on' : '';
+    // 【2026-11-07 v5】CPP 模式也保留提示符（CPP>），底部输入栏必须可用。
     if (ps) ps.style.display = '';
+    // 【2026-11-08 运行/调试按钮组】CPP 模式显示 ▶ RUN + ⚙ DEBUG，PS 模式隐藏
     if (runbar) runbar.className = 'runbar' + (m === 'cpp' ? ' on' : '');
     if (dragbar) dragbar.className = 'dragbar' + (m === 'cpp' ? ' on' : '');
     if (line){
+      // 【2026-11-07 v5 修】原来 CPP 模式 line.disabled=true，导致"C++ 板块
+      // 的终端没办法输入"。现在两种模式都可用：CPP 模式输入优先喂程序 stdin，
+      // 没有程序在跑就当终端命令执行。源码依旧只在上方面板写。
       line.disabled = false;
       line.placeholder = m === 'ps'
         ? '输入命令，回车执行（exit 退出）'
@@ -1522,9 +2539,12 @@ function __bindMode(){
     }
     if (m === 'cpp'){ __cppBuf = ''; termAppend('\r\n[neuro] C++ 编译模式：上方面板写源码，▶ RUN 编译运行；底部可输命令或喂程序 stdin。\r\n'); }
   };
+  // 【2026-11-08 自主写 C++】把模式切换暴露给 room:cmd：桌宠写代码/检查/编译
+  // 时可以自动切到 C++ 面板，不用用户先手点一下 C++ 按钮。
   window.__setTermMode = setMode;
   psBtn.onclick = function(){ setMode('ps'); };
   cppBtn.onclick = function(){ setMode('cpp'); };
+  // 探测 g++ 可用性（纯展示，不可用也能输入）
   if (window.__neuroCpp){
     window.__neuroCpp.probe().then(function(v){
       if (v) termAppend('[neuro] g++ 已就绪: ' + String(v).slice(0, 40) + '\r\n');
@@ -1532,7 +2552,11 @@ function __bindMode(){
     });
   }
 }
-var __fsPath = '';                       
+// =====================================================================
+// 【2026-11-07 文件管理】VSCode 式文件树：当前目录 + 子项列表
+//   __neuroFs.list/mkdir/delete/open/root（preload 暴露）
+// =====================================================================
+var __fsPath = '';                       // 当前展示目录
 function fsIcon(name, isDir){
   if (isDir) return '<span class="fs-ic">▸</span>';
   var ext = (name.split('.').pop() || '').toLowerCase();
@@ -1553,18 +2577,19 @@ function fsRender(res){
     var d = res.dirs[i];
     html += '<div class="fsrow dir" data-dir="' + esc(d) + '">'
       + '<span class="fs-ic">▸</span>'
-      + '<span class="fs-name" title="' + esc(d) + '">' + esc(d) + '</span>'
+      + '<span class="fs-name">' + esc(d) + '</span>'
       + '<span class="fs-del" data-del="' + esc(d) + '">✕</span></div>';
   }
   for (var j = 0; j < res.files.length; j++){
     var f = res.files[j];
     html += '<div class="fsrow" data-file="' + esc(f) + '">'
       + fsIcon(f, false)
-      + '<span class="fs-name" title="' + esc(f) + '">' + esc(f) + '</span>'
+      + '<span class="fs-name">' + esc(f) + '</span>'
       + '<span class="fs-del" data-del="' + esc(f) + '">✕</span></div>';
   }
   if (!res.dirs.length && !res.files.length) html += '<div class="fsrow" style="color:#3a4a4a">（空目录）</div>';
   body.innerHTML = html;
+  // 绑定点击：目录单击进入、文件单击系统打开、✕ 删除
   var rows = body.querySelectorAll('.fsrow.dir');
   for (var k = 0; k < rows.length; k++){
     (function(row, name){
@@ -1595,6 +2620,8 @@ function fsRender(res){
     })(dels[n], dels[n].getAttribute('data-del'));
   }
 }
+// 【2026-11-14 内部文件预览】点文本文件在聊天房内查看内容，不弹系统程序。
+// 文本扩展名 → 读内容显示在预览面板；其他 → 提示不支持内部预览（不弹系统窗口）。
 function fsPreview(dir, name){
   if (!window.__neuroFs) return;
   var panel = document.getElementById('fspreview');
@@ -1606,6 +2633,7 @@ function fsPreview(dir, name){
     if (r && r.ok){
       bodyEl.classList.remove('err');
       var text = String(r.text || '');
+      // 超长截断提示（前端兜底，后端已限 512KB）
       if (text.length > 200000){ text = text.slice(0, 200000) + '\n…（内容过长，已截断）'; }
       bodyEl.textContent = text;
     } else {
@@ -1626,10 +2654,13 @@ function __bindFs(){
   if (!window.__neuroFs){ return; }
   var pathEl = document.getElementById('fspath');
   var body = document.getElementById('fsbody');
+  // 【2026-11-14 盘符浏览】ROOT 按钮：列出系统盘符，点盘进入根目录，像资源管理器一样逐层浏览。
+  // 不再用手写路径，也不再弹系统文件夹对话框（那个原生框样式丑）。
   document.getElementById('fsroot').onclick = function(){
     if (!window.__neuroFs.drives) return;
     window.__neuroFs.drives().then(function(r){
       if (!r || !r.ok || !r.drives || !r.drives.length){ pathEl.textContent = '（无可用磁盘）'; return; }
+      // 在文件树区域列出盘符
       var html = '<div class="fsrow" style="color:#5a8a8a">—— 磁盘 ——</div>';
       for (var i = 0; i < r.drives.length; i++){
         var d = r.drives[i];
@@ -1638,6 +2669,7 @@ function __bindFs(){
           + '<span class="fs-name" style="color:#a0c0d0">' + esc(d) + '</span></div>';
       }
       body.innerHTML = html;
+      // 点盘 → 进入该盘根目录
       var rows = body.querySelectorAll('.fsrow[data-drive]');
       for (var k = 0; k < rows.length; k++){
         (function(row, drive){
@@ -1665,9 +2697,14 @@ function __bindFs(){
       fsRefresh();
     });
   };
+  // 预览面板关闭按钮
   document.getElementById('fspreview-close').onclick = fsPreviewClose;
+  // 默认根目录：固定 D:\z\VScode\code（每次打开默认这个，仍可点 ROOT 换别的目录）
   window.__neuroFs.list('D:\\z\\VScode\\code').then(fsRender);
 }
+// 【2026-11-08 可拖动分隔条】拖动 #dragbar 调整 C++ 编辑区高度。
+// 向上拖 = 编辑区变矮（盖住代码）；向下拖 = 编辑区变高、直到底部。
+// 拖完后把编辑区设成固定高度（flex:none），输出区自动占剩余空间。
 function __bindDragbar(){
   var bar = document.getElementById('dragbar');
   var ed = document.getElementById('cppeditor');
@@ -1683,8 +2720,8 @@ function __bindDragbar(){
   });
   window.addEventListener('mousemove', function(ev){
     if (!dragging) return;
-    var box = ed.parentElement.getBoundingClientRect();   
-    var maxH = Math.max(60, box.height - 44);             
+    var box = ed.parentElement.getBoundingClientRect();   // .termbox 高度
+    var maxH = Math.max(60, box.height - 44);             // 给输出区留最小空间
     var newH = Math.max(40, Math.min(startH + (ev.clientY - startY), maxH));
     ed.style.flex = 'none';
     ed.style.height = newH + 'px';
@@ -1703,6 +2740,7 @@ function __bindTerm(){
   termLine.addEventListener('keydown', function(ev){
     if (ev.key === 'Enter'){ ev.preventDefault(); termSubmit(); }
   });
+  // 【2026-11-08 面板化】C++ 源码编辑器：Ctrl+Enter 编译运行面板里的全部代码
   var cppEditor = document.getElementById('cppeditor');
   if (cppEditor){
     cppEditor.addEventListener('keydown', function(ev){
@@ -1712,6 +2750,9 @@ function __bindTerm(){
       }
     });
   }
+  // 【2026-11-08 运行/调试按钮】▶ RUN / ⚙ DEBUG 都走 cppEditorSubmit：
+  // RUN = 正常 -O2 编译运行；DEBUG = -g -O0 带调试信息编译运行。
+  // 只在 C++ 模式显示（__bindMode 里控制显隐），结果输出到终端区并自动滚到底。
   var runBtn = document.getElementById('cpprun');
   if (runBtn) runBtn.onclick = function(){ if (__termMode === 'cpp') cppEditorSubmit('run'); };
   var dbgBtn = document.getElementById('cppdbg');
@@ -1733,6 +2774,7 @@ function __bindTerm(){
 }
 
 window.__bindControls = function(){
+  // 【PERSONA SET】写入拟人程度（0~1）→ 主进程写回 config.json 并立即生效
   document.getElementById('persona-set').onclick = function(){
     var raw = document.getElementById('persona').value.trim();
     var v = Number(raw);
@@ -1744,28 +2786,53 @@ window.__bindControls = function(){
   document.getElementById('persona').addEventListener('keydown', function(e){
     if (e.key === 'Enter') document.getElementById('persona-set').click();
   });
+  // 【CLOSE NEURO】道别 → 总结记忆 → 退出桌宠（主进程 farewellAndQuit）
+  // 【2026-12-18】加 12s 兜底：退出流程被阻塞（总结超时/弹窗）时按钮恢复可点，
+  // 不会永远停在 GOODBYE... 让人以为点了没反应。
   document.getElementById('close').onclick = function(){
-    this.textContent = 'GOODBYE...';
-    this.disabled = true;
+    var btn = this;
+    var origHtml = btn.innerHTML;
+    btn.textContent = 'GOODBYE...';
+    btn.disabled = true;
     __send('close', '1');
+    setTimeout(function(){
+      try {
+        if (btn.isConnected) { btn.disabled = false; btn.innerHTML = origHtml; }
+      } catch (e) { /* 忽略 */ }
+    }, 12000);
   };
+  // 【BG PICK】选择本地图片作为聊天房背景（30% 不透明度，底色保留）
   document.getElementById('bgpick').onclick = function(){
     __send('bg', 'pick');
   };
+  // 【BG NONE】恢复纯色背景
   document.getElementById('bgclear').onclick = function(){
     __send('bg', 'none');
   };
+  // 【HIDE】2026-11-14 隐藏模式：只留左下对话框，背景图 100% 不透明。
+  // 纯前端切换，不进主进程。再点一次（或点按钮）恢复完整布局。
   document.getElementById('hide').onclick = function(){
     var on = document.body.classList.toggle('hidden-mode');
     this.classList.toggle('on', on);
-    this.textContent = on ? 'SHOW' : 'HIDE';
+    if (typeof window.__hideLabel === 'function') window.__hideLabel(on);
+    else this.textContent = on ? 'SHOW' : 'HIDE';
   };
+  // 【主题切换】暗黑 ⇄ 少女（2026-12-18）：立即换肤 + 通知主进程写回配置
+  var _tb = document.getElementById('themebtn');
+  if (_tb) _tb.onclick = function(){
+    var next = (window.__themeName === 'sakura') ? 'dark' : 'sakura';
+    window.__setTheme(next, true);
+  };
+  // 【无边框标题栏】2026-11-14 frameless 窗口自绘标题栏的窗口控制按钮。
   document.getElementById('winmin').onclick = function(){
     if (window.__neuroWin) window.__neuroWin.minimize();
   };
   document.getElementById('winclose').onclick = function(){
     if (window.__neuroWin) window.__neuroWin.close();
   };
+  // 【标题栏 hover 显示】鼠标移到窗口顶部 32px 内就浮现标题栏；离开顶部且
+  // 不在标题栏上则隐藏。用 mousemove 而非透明热区，避免热区拦截下方按钮点击
+  // （这是"无边框后点不到按钮"的根因）。
   var __titlebar = document.getElementById('titlebar');
   (function(){
     var visible = false;
@@ -1777,33 +2844,48 @@ window.__bindControls = function(){
       __titlebar.style.pointerEvents = v ? 'auto' : 'none';
     }
     document.addEventListener('mousemove', function(ev){
+      // 鼠标 Y < 34 显示标题栏；否则，若鼠标不在标题栏矩形内则隐藏
       if (ev.clientY < 34){ setVis(true); return; }
       var r = __titlebar.getBoundingClientRect();
       var over = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
       setVis(over);
     });
   })();
-  var __xlateOverlay = [];   
+  // 【译】2026-11-15 单词级翻译 v4：鼠标圈选几个词（哪怕一个词），点「译」，
+  // 只翻译圈中的那几个词，译文【就地】替换字幕里对应的那几个词，句子其余不动。
+  // 译文用覆盖层 __xlateOverlay 持久化：主进程每秒轮询会用后端原文覆盖 lines，
+  // 覆盖后重新套用 overlay，译文不会"翻译一下又变回来"。
+  var __xlateOverlay = [];   // [{ src, dst }]，src=原文片段，dst=译文（挂 window 供 __render 用）
   window.__xlateOverlay = __xlateOverlay;
   var __xlateState = { idx: -1, src: '', dst: '', busy: false };
+  // 【2026-11-15 跨段翻译 / 2026-11-21 二次修】把选区覆盖的几行就地替换成译文。
+  // 实现已抽到上方 __xlatePure 纯函数模块（页面与单测共用同一份代码，杜绝
+  // "测试测的和线上跑的不是一份"）。历史修复意图全部保留：行数不变（中间行
+  // 清空）、首行保留前缀、多层方括号历史行可剥、单次命中多处只替换选区那段。
   function __applyRangeXlate(lines, startIdx, endIdx, sel, translated){
     return window.__xlatePure.applyRange(lines, startIdx, endIdx, sel, translated);
   }
+  // 把 overlay 里的所有译文替换套用到一组 lines 上，返回新数组（挂 window 供 __render 用）
+  // 【2026-11-21 二次修】定位永远基于传入的【原文】；每条 overlay 走同一个
+  // locate + applyRange，多次翻译逐条叠加。找不到原文的条目直接跳过 ——
+  // 日志滚动 / 原文被冲掉 / 格式异常时字幕照常显示，绝不白屏。
   function __applyXlate(lines){
     var base = Array.isArray(lines) ? lines : [];
-    var out = base.slice();   
+    var out = base.slice();   // 浅拷贝，避免污染 __rawChat
     var P = window.__xlatePure;
     if (!P || !__xlateOverlay.length) return out;
     for (var k = 0; k < __xlateOverlay.length; k++){
       var o = __xlateOverlay[k];
       if (!o || !o.src || !o.dst) continue;
-      var loc = P.locate(base, o.src);          
-      if (!loc) continue;                       
+      var loc = P.locate(base, o.src);          // 永远在干净原文里定位
+      if (!loc) continue;                       // 原文被冲掉/日志滚动 → 跳过这一条
       __applyRangeXlate(out, loc.startIdx, loc.endIdx, loc.sel, o.dst);
     }
     return out;
   }
   window.__applyXlate = __applyXlate;
+  // 【修】点击「译」按钮的 mousedown 会清空选区，导致 onclick 里读不到
+  // 用户选中的文字。这里在 mousedown 阶段把选区快照下来。
   var __selSnapshot = '';
   (function(){
     var btn = document.getElementById('xlate');
@@ -1814,6 +2896,15 @@ window.__bindControls = function(){
       });
     }
   })();
+  // 定位选中的文字：返回 { startIdx, endIdx, sel }；sel 是圈中的精确文本。
+  // 【2026-11-21 二次修 —— 跨行翻译失效的根因】
+  // ① 定位基准永远用【原文】__rawChat（__lastChat 已套过译文，翻译后原文找不到）。
+  // ② DOM 里每行 .msg 的可见文本就是原始行（含 "[时间] 说话人: " 前缀），
+  //    跨行 getSelection().toString() 是各行文本以空白相连 —— 里面【含】中间行
+  //    的前缀。旧版拿"剥掉前缀的 bare 文本"拼接去匹配，而选区里恰恰有前缀，
+  //    归一化后仍对不上 → 定位失败 → 跨行翻译整个失效。
+  // ③ 匹配/替换统一走 __xlatePure（页面与单测同一份代码），支持单行、跨 N 行、
+  //    多层方括号历史行（"[上次会话] [21:22:01] neuro: "）、以及前缀格式异常兜底。
   function __xlateLocate(){
     var lines = window.__rawChat || window.__lastChat || [];
     var sel = __selSnapshot;
@@ -1826,8 +2917,30 @@ window.__bindControls = function(){
     var btn = this;
     if (__xlateState.busy) return;
     var lines = window.__lastChat || [];
+    // 定位选中的精确文本（单词级 / 跨段）
     var loc = __xlateLocate();
-    if (!loc){ btn.textContent = '译'; return; }
+    // 定位失败（打断后的半句 / 行被清空 / 日志滚动）→ 直接把选中的文字送去翻译，
+    // 结果显示在上方译文条里。不再什么都不做。
+    if (!loc){
+      var rawSel = __selSnapshot || '';
+      if (!rawSel.trim()){
+        try { rawSel = (window.getSelection && window.getSelection().toString()) || ''; } catch (e) { rawSel = ''; }
+      }
+      if (!rawSel.trim()){ btn.textContent = '译'; return; }
+      btn.textContent = '…';
+      fetch('http://127.0.0.1:6006/v1/translate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: rawSel.trim() })
+      }).then(function(r){ return r.json(); }).then(function(j){
+        var el = document.getElementById('xlateresult');
+        if (el && j && j.ok && j.text){
+          el.style.display = 'block';
+          el.textContent = '译：' + String(j.text).trim();
+        }
+        btn.textContent = '译';
+      }).catch(function(){ btn.textContent = '译'; });
+      return;
+    }
     var startIdx = loc.startIdx, endIdx = loc.endIdx, sel = loc.sel;
     if (!sel) return;
     __xlateState.busy = true;
@@ -1836,6 +2949,7 @@ window.__bindControls = function(){
     __selSnapshot = '';
     btn.textContent = '…';
 
+    // 单次翻译请求 → Promise<译文字符串>（失败时 reject）
     function xlateOne(text){
       return fetch('http://127.0.0.1:6006/v1/translate', {
         method: 'POST',
@@ -1846,6 +2960,7 @@ window.__bindControls = function(){
         throw new Error((j && j.error) || '翻译失败');
       });
     }
+    // 写覆盖层：同 idx+src 更新译文，否则追加。idx 让两条文字相同的对话不错位。
     function upsert(idx, src, dst){
       for (var k = 0; k < __xlateOverlay.length; k++){
         var o = __xlateOverlay[k];
@@ -1869,12 +2984,17 @@ window.__bindControls = function(){
         tmp.innerHTML = '<span class="xlate-lbl">失败</span>' + esc(msg || '翻译失败'); }
     }
 
+    // 【2026-11-21 三修 · 两条对话一起翻译】
+    // 跨行选区切成"每行一段"分别翻译，译文各自写回各自那一行；单行选区保持
+    // 原来的单词级就地替换（旧行为不变，check_chatroom_xlate.js 钉住这条）。
     var targets = [];
     if (endIdx > startIdx && window.__xlatePure && window.__xlatePure.splitTargets){
       targets = window.__xlatePure.splitTargets(
         window.__rawChat || window.__lastChat || [], startIdx, endIdx, sel);
     }
     if (targets.length > 1){
+      // 每条对话各翻各的；限并发 4（选很多行时不冲垮翻译端点）。
+      // 全部成功后一次性套用，任一失败则整批不落盘。
       function mapLimit(items, limit, worker){
         var results = new Array(items.length), next = 0;
         function run(){
@@ -1895,6 +3015,7 @@ window.__bindControls = function(){
       return;
     }
 
+    // 单行 / 切分失败回落：整段按原方式翻译并就地替换。
     var text = sel;
     xlateOne(text).then(function(translated){
       __xlateState.busy = false;
@@ -1907,9 +3028,13 @@ window.__bindControls = function(){
       showFail(e && e.message);
     });
   };
+  // 【原文】清除所有翻译覆盖，立即恢复字幕原始内容
   document.getElementById('xshow').onclick = function(){
     __xlateOverlay = [];
+    // 【2026-11-21 二次修】window 上那份引用也换到新数组：旧版只重赋值闭包
+    // 变量，window.__xlateOverlay 仍指着装过译文的旧数组，外部读取会误判。
     window.__xlateOverlay = __xlateOverlay;
+    // 立即恢复原文（用缓存的未经翻译的 lines），不等下一次轮询
     var raw = window.__rawChat || window.__lastChat || [];
     window.__lastChat = raw;
     try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch(e){}
@@ -1922,6 +3047,7 @@ window.__bindControls = function(){
   __bindFs();
 };
 
+// 主进程注入背景图片路径（file:// 或空串=纯色）。页面只负责显示，不读文件系统。
 window.__setBg = function(fileUrlOrEmpty){
   var el = document.getElementById('bgimg');
   if (!el) return;
@@ -1934,26 +3060,45 @@ window.__setBg = function(fileUrlOrEmpty){
   }
 };
 
+// 【2026-11-08 TTS 实时同步】主进程把 TTS 播放进度实时推给本窗口（preload 桥），
+// 收到就更新打字机并立即重绘 —— 字幕以约 160ms 粒度跟随语音，不再靠 1 秒轮询。
 if (window.__neuroTts && window.__neuroTts.onProgress) {
   window.__neuroTts.onProgress(function(p){
     try {
+      // 【2026-11-21 二次修】进度定位必须用【原文】：__lastChat 已套过译文
+      // （译文替换 + 中间行清空），拿它做 seg 匹配会在翻译后彻底失配 →
+      // 游标卡死 → 未播行永久 hold、字幕不再更新。原文干净，定位最稳。
+      // 显示仍用 __lastChat（译文版），只把定位输入换成原文。
       var matchLines = window.__rawChat || window.__lastChat || [];
       var showLines = window.__lastChat || matchLines;
+      __rememberTtsFrame(p, matchLines);
       if (__applyTtsProgress(p, matchLines)) {
         paint(document.getElementById('chat'), showLines, 'chat');
       }
-    } catch (e) {   }
+    } catch (e) { /* 忽略 */ }
   });
 }
+// 【2026-11-29】把"实时进度 → 打字机 → 重绘"这一整条链挂到 window，
+// 给自动化测试与现场排查用：这一步等价于 preload 桥收到一帧 tts:progress。
+// 注意命名不能叫 __applyTtsProgress —— 那样会覆盖同名全局函数，形成自递归。
 window.__ttsPush = function(p){
   try {
     var ml = window.__rawChat || window.__lastChat || [];
     var sl = window.__lastChat || ml;
+    __rememberTtsFrame(p, ml);
     if (__applyTtsProgress(p, ml)) paint(document.getElementById('chat'), sl, 'chat');
     return true;
   } catch (e) { return false; }
 };
 
+// =====================================================================
+// 【作用】2026-11-08 自主写 C++ —— 处理主进程下发的 room:cmd。
+//   核心保真点：代码原文【整体赋给 textarea.value】，不走键盘模拟、不拼
+//   HTML、不按行切分再重组。空格缩进、真实换行、{ }、<iostream>、引号、
+//   反斜杠、中文注释全部原样进入编辑器。
+//   __setTermMode 由 __bindMode() 在控件绑定时挂上；若窗口刚加载完还没绑定，
+//   最多重试 20 次 × 200ms，指令不会丢。
+// =====================================================================
 function __roomApply(cmd, retry){
   if (!cmd || !cmd.op) return;
   var ed = document.getElementById('cppeditor');
@@ -1967,9 +3112,9 @@ function __roomApply(cmd, retry){
 
   if (op === 'cpp_set_code'){
     var code = String(cmd.code || '');
-    ed.value = code;                    
+    ed.value = code;                    // ← 原文整体赋值，一个字符都不改
     ed.scrollTop = 0; ed.scrollLeft = 0;
-    __cppBuf = '';                      
+    __cppBuf = '';                      // 丢掉旧的多行缓冲，避免和新代码串味
     termAppend('\r\n[neuro] 已写入 C++ 编辑器：' + code.split('\n').length +
                ' 行 / ' + code.length + ' 字符。点 ▶ RUN 运行。\r\n');
     return;
@@ -1985,38 +3130,67 @@ function __roomApply(cmd, retry){
     termAppend('\r\n[neuro] 视觉检查：C++ 面板已展开，窗口对视觉捕获可见 12 秒。\r\n');
     return;
   }
+  // cpp_get_code：后端读代码镜像即可，页面不做多余动作
 }
 if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   window.__neuroRoom.onCmd(function(cmd){
-    try { __roomApply(cmd, 0); } catch (e) {   }
+    try { __roomApply(cmd, 0); } catch (e) { /* 忽略 */ }
   });
 }
 
+// =====================================================================
+// 【2026-11-14 修 —— 滚动状态实时检测】
+// 旧版 __userScrolledUp / __lastAtBottom 只在 paint() 里【被动】算一次 atBottom，
+// 没有绑定 scroll 事件 → 用户往上翻时标志不更新、滚回底部也不解除，
+// 表现为"不会自动滚动 + 翻看历史时被拽下去"。
+//
+// 【2026-11-20 修 —— 滚动锁死 + 闪烁】
+// 旧版 __render 里 paint() 自己算 atBottom（与 scroll 事件两套判断），
+// 新台词来时若 scroll 事件还没执行但 paint 先跑了 → scrollHeight 变了
+// → __userScrolledUp 被 paint 里的"假不在底部"锁死 → 再也不自动滚。
+// 修法：paint() 不再自己算 atBottom，只读 scroll 事件维护的 __lastAtBottom。
+// 同时把 innerHTML 全量重建改成增量 DOM 节点操作，消除"闪一下"的闪烁。
+// =====================================================================
 (function(){
   var chatEl = document.getElementById('chat');
   if (!chatEl) return;
   chatEl.addEventListener('scroll', function(){
     var atBottom = chatEl.scrollTop + chatEl.clientHeight >= chatEl.scrollHeight - 24;
+    // 【2026-12-19 修"字幕无法自动滚动"】程序刚贴底（150ms 内）又被新内容撑高，
+    // 浏览器异步回调算出的"不在底部"是假离底 —— 补滚到底，绝不当成用户上翻。
+    if (!atBottom && __autoScrollAt && (Date.now() - __autoScrollAt) < 200) {
+      __autoScrollAt = Date.now();
+      chatEl.scrollTop = chatEl.scrollHeight;
+      __lastAtBottom = true;
+      __userScrolledUp = false;
+      return;
+    }
     if (atBottom){
-      if (__userScrolledUp) __userScrolledUp = false;   
+      if (__userScrolledUp) __userScrolledUp = false;   // 滚回底部 → 恢复跟随
       __lastAtBottom = true;
     } else {
+      // 用户主动滚离底部 → 锁定翻看状态（只要之前到达过底部）
       if (__lastAtBottom) __userScrolledUp = true;
       __lastAtBottom = false;
     }
   }, { passive: true });
 })();
 </script>
-<script>(function () {
+<script>
+/* ==== 粉色光标系统总开关（Ctrl+Shift+M 同功能）====
+   关掉后 Neuro 完全不碰鼠标键盘，你独占操作。按钮文字/颜色实时反映状态。 */
+(function () {
   var b = document.getElementById('agent-cursor-btn');
   if (!b) return;
   var bridge = window.__neuroCursor;
   function paint(st) {
     var on = !!(st && st.enabled);
-    b.textContent = on ? 'MOUSE: ON' : 'MOUSE: OFF';
+    // 【2026-12-18】按钮里多了 / win+esc 提示，只改标签文字（不能再用 textContent 整块覆盖）
+    var lbl = b.querySelector('.mc-lbl');
+    if (lbl) lbl.textContent = on ? 'MOUSE: ON' : 'MOUSE: OFF';
+    else b.textContent = on ? 'MOUSE: ON' : 'MOUSE: OFF';
     if (on) b.classList.remove('off'); else b.classList.add('off');
-    b.title = on ? '点击关闭 Neuro 的鼠标键盘（Ctrl+Shift+M）'
-                 : '点击开启 Neuro 的鼠标键盘（Ctrl+Shift+M）';
+    // 不设 title —— 悬停注释一律不要（Ctrl+Shift+M 的快捷键提示写在别处）
   }
   b.addEventListener('click', function () {
     if (!bridge) return;
@@ -2028,21 +3202,37 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   }
 })();
 
+/* ==== 2026-11-21 realtime 3D whole-brain spike view (hidden by default) ====
+   Points: 16,384 neurons sampled from 166,700 (real connectome positions).
+   Spikes: per-frame bitmap from /v1/brain/3d/spikes (2,048 bytes => 16,384 bits).
+   Rendering: WebGL POINTS, additive glow, decay trail. Zero work while closed. */
 (function () {
   var panel = document.getElementById('brainviz');
   var btn = document.getElementById('brainbtn');
   var cv = document.getElementById('brain3d');
   if (!panel || !btn || !cv) return;
   var gl = cv.getContext('webgl', { antialias: true, alpha: true });
+  // 【2026-11-29 修 —— 3D 一直不显示的真凶】
+  // 本页是 file:// 加载（js/chatroom.js 用 win.loadFile），Chromium 下
+  // location.origin 返回字符串 "null"（真值！），于是旧写法
+  // `location.origin || 默认值` 永远取到 "null"，
+  // 所有请求都打成 "null/v1/brain/3d/points" → 全部失败 → 面板永远 bridge down。
+  // 只认 http(s) 源，其余一律回落到后端端口。
   var API = (location.protocol === 'http:' || location.protocol === 'https:')
     ? location.origin : 'http://127.0.0.1:6006';
-  var POLL_MS = 220;   
+  var POLL_MS = 220;   // 8Hz→4.5Hz：渲染线程还要跑 Live2D，轮询别抢
 
   var N = 0, on = false, pollTimer = null, rafId = null;
   var intensity = null, iBuf = null, needUpload = false;
   var yaw = 0.6, pitch = 0.22, dist = 3.0;
   var drag = null;
 
+  // 【2026-11-29 修 —— "3D 大脑分辨率不够高"】
+  // 旧版 cv.width 直接等于 CSS 宽度（逻辑像素）。在 125%/150%/200% 缩放的
+  // Windows 上，340×280 的缓冲区被拉到 425×350 / 510×420 / 680×560 显示，
+  // 等于把画面放大 1.25~2 倍 —— 点云必然是糊的。
+  // 现在 backing store 乘 devicePixelRatio（上限 2，再高收益不抵开销），
+  // CSS 尺寸保持不变；gl.viewport 与 uScale 全都用物理像素，视觉大小不变。
   var DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
   function sizeCanvas(cssW, cssH) {
     cv.width = Math.max(1, Math.round(cssW * DPR));
@@ -2050,12 +3240,16 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     cv.style.width = cssW + 'px';
     cv.style.height = cssH + 'px';
   }
-  sizeCanvas(340, 280);   
+  sizeCanvas(340, 280);   // HTML 里的初始尺寸，先按 DPR 立起来
 
   function setText(id, v) { var el = document.getElementById(id); if (el) el.textContent = v; }
 
   if (!gl) { setText('brainstate', 'webgl unavailable'); return; }
 
+  // ---------- matrix helpers ----------
+  // 【2026-11-29】全部改成"写进调用方给的 out 缓冲"。旧版每帧 new 5~6 个
+  // Float32Array（perspective/rotX/rotY/translate/mul×3），60fps 下每秒
+  // 300+ 个短命对象 —— 面板开得越久 GC 越密，正是"看着它就更卡"的一部分。
   var _m1 = new Float32Array(16), _m2 = new Float32Array(16),
       _m3 = new Float32Array(16), _m4 = new Float32Array(16),
       _mvp = new Float32Array(16);
@@ -2086,6 +3280,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     o[0]=1; o[1]=0; o[2]=0; o[3]=0;  o[4]=0; o[5]=1; o[6]=0; o[7]=0;
     o[8]=0; o[9]=0; o[10]=1; o[11]=0; o[12]=0; o[13]=0; o[14]=z; o[15]=1; return o; }
 
+  // ---------- shaders ----------
   var VS = [
     'attribute vec3 aPos;', 'attribute float aSc;', 'attribute float aI;',
     'uniform mat4 uMVP;', 'uniform float uScale;',
@@ -2143,14 +3338,16 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     gl.viewport(0, 0, w, h);
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (!N) return;
+    // 【2026-11-29】矩阵写进预分配缓冲，逐帧零分配（见上方 _m1.._mvp 注释）
     rotY(yaw, _m1);
     rotX(pitch, _m2);
-    mul(_m2, _m1, _m3);                       
-    translate(-dist, _m1);                    
-    mul(_m1, _m3, _m4);                       
-    perspective(0.8, w / h, 0.1, 100, _m1);   
-    mul(_m1, _m4, _mvp);                      
+    mul(_m2, _m1, _m3);                       // _m3 = Rx * Ry
+    translate(-dist, _m1);                    // _m1 = T
+    mul(_m1, _m3, _m4);                       // _m4 = T * Rx * Ry
+    perspective(0.8, w / h, 0.1, 100, _m1);   // _m1 = P
+    mul(_m1, _m4, _mvp);                      // mvp = P * (T * Rx * Ry)
     gl.uniformMatrix4fv(uMVP, false, _mvp);
+    // uScale 用的是物理像素高度，DPR 越大点越多圈 → 视觉上的大小与 DPR=1 时一致
     gl.uniform1f(uScale, 1.35 * (h / 320) * (3.0 / dist));
 
     gl.bindBuffer(gl.ARRAY_BUFFER, pBuf);
@@ -2169,10 +3366,17 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     gl.drawArrays(gl.POINTS, 0, N);
   }
 
-  var _lastDrawTs = 0, _MIN_FRAME_MS = 26;   
+  // 【2026-11-29 降载】旧版每帧无条件重绘（约 60fps）。
+  // 画面只是慢速自转 + 放电点衰减，30~40fps 完全看不出差别，
+  // 但 CPU/GPU 占用直接砍掉三分之一 —— 这是"开着 3D 就更卡"的主要来源。
+  // 另外：面板关闭（on=false）已在上方 stop() 里取消 rAF 并清空帧游标，
+  // 关了就是真的不跑（不是隐藏着继续算）。
+  var _lastDrawTs = 0, _MIN_FRAME_MS = 26;   // ≈38fps 上限
   function loop(ts) {
     if (!on) return;
     rafId = requestAnimationFrame(loop);
+    // 时钟必须和 rAF 同源（performance.now），否则手动调用 loop() 时
+    // 用 Date.now() 会把 _lastDrawTs 推到纪元毫秒 → 之后每帧都被判"太早"而永不重绘。
     var now = (typeof ts === 'number' && ts > 0) ? ts
             : (window.performance && performance.now ? performance.now() : Date.now());
     if (now - _lastDrawTs < _MIN_FRAME_MS) return;
@@ -2216,6 +3420,8 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
         if (fr.length) draw();
       })
       .catch(function () { setText('brainstate', 'bridge down'); })
+      // 【关掉后不再续期】旧写法无条件续期，stop() 之后还会多跑一次；
+      // 更重要的是：脑桥可能是后起的，第一次连不上要能自己重试回来。
       .then(function () { if (on) pollTimer = setTimeout(poll, POLL_MS); });
   }
 
@@ -2246,6 +3452,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   var bootTimer = null;
 
   function boot() {
+    // 已经有点云就只恢复循环；否则先取点云，失败 3 秒后重试（脑桥可能还在 numba 编译）
     if (N) { loop(); poll(); return; }
     loadPoints().then(function () {
       if (!on) return;
@@ -2272,6 +3479,8 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
     if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    // 【关掉就真的停】清一次画面，并把帧游标归零：
+    // 下次打开重新拉一遍当前帧，不会因为 since 落后太多一次涌入几十帧。
     try { gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.COLOR_BUFFER_BIT); } catch (e) {}
     lastFrame = 0;
     setText('brainstate', 'off');
@@ -2287,7 +3496,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
         panel.style.left = s.l + 'px'; panel.style.top = s.t + 'px';
         panel.style.marginLeft = '0'; panel.style.marginTop = '0';
         panel.style.width = s.w + 'px';
-        sizeCanvas(s.w, s.h);   
+        sizeCanvas(s.w, s.h);   // 【2026-11-29】同步按 DPR 重建 backing store
       }
     } catch (e) {}
   }
@@ -2300,6 +3509,10 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   var headEl = panel.querySelector('.bh');
   var rsEl = document.getElementById('brainviz-resize');
   var moveDn = null;
+  // 【2026-11-29 拖拽改造】旧版靠 window 的 mousemove/mouseup：
+  // 鼠标甩出窗口（无边框窗口更容易）时 mouseup 收不到 → moveDn 卡住，
+  // 之后鼠标一动面板就飘，体感正是"抓取的时候鼠标一直闪、弹窗不跟手"。
+  // 改用 pointer capture：指针被元素抓住，移出窗口仍持续收到事件。
   function beginDrag(e, isResize, el) {
     var r = panel.getBoundingClientRect();
     moveDn = isResize
@@ -2315,7 +3528,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
       var w = Math.max(180, moveDn.w0 + (e.clientX - moveDn.sx));
       var h = Math.max(150, moveDn.h0 + (e.clientY - moveDn.sy));
       panel.style.width = w + 'px';
-      sizeCanvas(w, h);   
+      sizeCanvas(w, h);   // 【2026-11-29】尺寸变了就按 DPR 重建，拖多大都清晰
       draw();
     } else {
       panel.style.left = (e.clientX - moveDn.mx) + 'px';
@@ -2347,6 +3560,7 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
     rsEl.addEventListener('pointercancel', endDrag);
   }
 
+  // ---------- camera controls ----------
   cv.addEventListener('pointerdown', function (e) {
     drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
     try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -2374,5 +3588,156 @@ if (window.__neuroRoom && window.__neuroRoom.onCmd) {
   document.addEventListener('visibilitychange', function () { if (document.hidden && on) stop(); });
 })();
 </script>
+<script src="train-panel.js"></script>
 <script>
+/* ==== 2026-12-04 STUDY 训练面板浮层（点击模式/打字模式两个界面）====
+   点 roombar 的 STUDY 显示，点 × 或再点 STUDY 关闭。
+   逻辑全部走 js/train-panel.js（与独立训练窗 js/train-panel.html 同一份）：
+   root=浮层根节点，IPC 桥 preload 的 window.__neuroTrain（bounds/desktopCommand）。
+   关闭时：停轮询 + 后端仍在训练的话一并停——面板没了没人执行决策，
+   放着不管每轮都会超时挨罚。 */
+(function () {
+  var panel = document.getElementById('studyviz');
+  var btn = document.getElementById('studybtn');
+  if (!panel || !btn) return;
+  var API = (location.protocol === 'http:' || location.protocol === 'https:')
+    ? location.origin : 'http://127.0.0.1:6006';
+  var inst = null;
+
+  function showPanelError(msg) {
+    panel.classList.add('on');
+    btn.classList.add('on');
+    var m = null;
+    try { m = panel.querySelector('.tp-msg'); } catch (e) { m = null; }
+    if (m) m.textContent = msg;
+  }
+
+  function open() {
+    if (!window.TrainPanel) {
+      showPanelError('TrainPanel 未加载（train-panel.js 缺失或加载失败），请刷新重试');
+      return;
+    }
+    if (!inst) {
+      try {
+        inst = window.TrainPanel.mount(panel, { api: API });
+      } catch (e) {
+        // 【修】mount 失败也要把面板显示出来——旧版只写 .tp-msg 就 return，
+        // 面板根本没 show，用户看不到任何报错，表现为"点了没反应"。
+        showPanelError('面板启动失败: ' + (e && e.message || e));
+        return;
+      }
+    } else {
+      inst.start();
+    }
+    panel.classList.add('on');
+    btn.classList.add('on');
+  }
+
+  function close() {
+    panel.classList.remove('on');
+    btn.classList.remove('on');
+    if (inst) inst.stop();
+    // 关面板顺手停训练：决策执行在本页，页面关了留着训练只会轮轮超时挨罚
+    try {
+      fetch(API + '/v1/train/status', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j && j.ok && j.active) {
+            fetch(API + '/v1/train/stop', { method: 'POST' }).catch(function () {});
+          }
+        })
+        .catch(function () {});
+    } catch (e) { /* 忽略 */ }
+  }
+
+  btn.addEventListener('click', function () {
+    if (panel.classList.contains('on')) close(); else open();
+  });
+  var x = document.getElementById('studyviz-close');
+  if (x) x.addEventListener('click', close);
+  // 【拖动】按住标题栏拖浮层（pointer capture，甩出窗口也不丢）
+  var head = document.getElementById('studyviz-head');
+  var moveDn = null;
+  if (head) {
+    head.addEventListener('pointerdown', function (e) {
+      if (e.target && e.target.id === 'studyviz-close') return;
+      var r = panel.getBoundingClientRect();
+      moveDn = { id: e.pointerId, mx: e.clientX - r.left, my: e.clientY - r.top };
+      try { head.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', function (e) {
+      if (!moveDn || e.pointerId !== moveDn.id) return;
+      panel.style.left = (e.clientX - moveDn.mx) + 'px';
+      panel.style.top = (e.clientY - moveDn.my) + 'px';
+      e.preventDefault();
+    });
+    function endMove() { moveDn = null; }
+    head.addEventListener('pointerup', endMove);
+    head.addEventListener('pointercancel', endMove);
+  }
+})();
+
+// ============================================================================
+// 【2026-12-12 录音开关】聊天房按钮 ↔ 桌宠主窗的麦克风状态
+// 页面本身拿不到麦克风（ASR 跑在桌宠主窗），所以这里只做两件事：
+//   ① 点按钮 → __neuroMic.toggle()，主进程转发给主窗去 suspend/resume；
+//   ② 订阅状态 → 画 LED、换文字（主窗每次真正切换后会广播回来）。
+// ============================================================================
+(function(){
+  var btn = document.getElementById('micbtn');
+  if (!btn) return;
+  var lbl = btn.querySelector('.lbl');
+  function paint(st){
+    var on = !(st && st.on === false);
+    btn.classList.toggle('on', on);
+    btn.classList.toggle('off', !on);
+    // 文字固定 MIC：状态不写在字上（宽度会把「原文」挤竖排），
+    // 交给 CSS（off = 划线 + 半透明）。也不再设 title —— 悬停注释一律不要。
+  }
+  paint(null);
+  if (window.__neuroMic){
+    try { window.__neuroMic.state().then(paint).catch(function(){}); } catch (e) {}
+    try { window.__neuroMic.onState(paint); } catch (e) {}
+  }
+  btn.addEventListener('click', function(e){
+    e.stopPropagation();
+    try { if (window.__neuroMic) window.__neuroMic.toggle(); } catch (e2) {}
+  });
+})();
+
+// 她此刻：轮询 /v1/mind/status，显示情绪与说话倾向（C++ 模块的替代）
+(function(){
+  var el = document.getElementById('neurostate');
+  if (!el) return;
+  function draw(d){
+    try {
+      var t = d && (d.t || d.state) || {};
+      var v = (t.valence !== undefined ? t.valence : t.v);
+      var a = (t.arousal !== undefined ? t.arousal : t.a);
+      var ten = (t.tension !== undefined ? t.tension : t.t);
+      var speak = (d && d.speak !== undefined) ? d.speak : (t.speak);
+      function f(x, n){ return (x === undefined || x === null) ? '—' : (+x).toFixed(n || 2); }
+      el.innerHTML = '她此刻：<b>' + (speak ? '想说话' : '安静') + '</b>' +
+        '　情绪 ' + f(v) + ' / 唤醒 ' + f(a) + ' / 张力 ' + f(ten);
+    } catch (e) {}
+  }
+  function tick(){
+    fetch('http://127.0.0.1:6006/v1/mind/status').then(function(r){ return r.json(); })
+      .then(draw).catch(function(){ el.textContent = '她此刻：—（后端未连）'; });
+  }
+  tick(); setInterval(tick, 3000);
+})();
+</script>
+<script>
+// 兼容垫片：BRAIN / C++ 模块已删除，老代码按 id 取元素时给空壳，避免报错
+(function(){
+  ['brainbtn','brainviz','brain3d','cppeditor','dragbar','mode-cpp','cpprun','cppdbg','runbar'].forEach(function(id){
+    if (!document.getElementById(id)) {
+      var e = document.createElement('div');
+      e.id = id; e.style.display = 'none';
+      document.body.appendChild(e);
+    }
+  });
+})();
 </script>

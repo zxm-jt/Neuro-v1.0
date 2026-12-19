@@ -109,6 +109,8 @@ try:
     ck("仍保留最近一条内容供回想", "VS Code" in stale)
     mgr.observations.append(vm.Observation("user is in the browser", time.time(), "proactive"))
     fresh = mgr.observation_context()
+    # 【2026-11-22】文案前缀两边不同（原版后端写 "cmd's"，开源版写 "user's"），
+    # 断言只认一种 → 与本次改动无关的既有失败。两种都认。
     ck("有新鲜观察时走正常 right now 格式",
        ("What you can see on user's screen right now" in fresh)
        or ("What you can see on cmd's screen right now" in fresh),
@@ -144,6 +146,10 @@ ck("补帧最多一次且受 min_interval 节流（防无限补看链）",
 
 import json as _json
 _cfg = _json.loads(rd("config.json"))
+# 【2026-11-30】这两项都是可调参数，不再钉死某个历史值：
+#   memory.timeout_s 6s  —— 本地 bge-m3 向量化比云端慢，2s 会误杀；
+#   观察窗口 20s         —— 实时视觉要的是“此刻”，长窗口会把旧画面当现在。
+# 断言只保证“显式配置了，且落在合理范围”，防的是删配置后静默吃默认值。
 try:
     _mem_to = float(_cfg["memory"].get("timeout_s"))
 except (TypeError, ValueError):
@@ -165,6 +171,8 @@ ck("无进行中任务时不自动链接（闲聊行为不变）", ab._allow_cha
 ab.task_start(intent="x", goal="g", app="a", steps=["s"] * 6)
 ab._CHAIN.update({"count": 0, "since": 0.0, "task": None})
 _allow = [ab._allow_chain() for _ in range(8)]
+# 【2026-11-21 修复"每一步都要重复"】上限从固定 6 放宽到 3×步骤数（6 步→18），
+# 给视觉定位/重试留余量；8 次调用都在上限内，应全 True。
 ck("链接上限按任务步骤数放宽（6 步任务允许 18 次链接）",
    _allow == [True] * 8, str(_allow))
 

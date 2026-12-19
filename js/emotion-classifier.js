@@ -1,8 +1,39 @@
+// ============================================================================
+// emotion-classifier.js —— 由「句子内容」判断情绪（不依赖 LLM 吐的 [标签]）
+//
+// 【为什么要有这个文件】
+// 用户原话：「如果通过固定的词语去触发表情，根本不可能穷尽，我认为不是
+// 提前输出表情提示词，而是应该用 AI 判断这句话所带来的情绪。」
+//
+// 旧链路是：LLM 在回复里吐 [happy] 这种标签 → 后端 detect_emotion 扫标签
+// → 下发 emotion 事件 → 前端 applyEmotion。问题：
+//   1) 模型经常忘记吐标签 / 吐错 → 大量回复判成 neutral → 表情几乎不触发；
+//   2) 即便吐了，整轮回复共用一个标签 → 28 个表情里只有极少几个会动；
+//   3) 本质是"让模型预测自己的情绪"，属于硬约束，穷尽不了。
+//
+// 【新做法】前端拿到【干净的回复文本】（标签已被剥离），用这个分类器
+// 直接"读懂这句话带来的情绪"。它是多信号打分（词典 + 标点 + 反问 +
+// 否定 + 大写吼叫），覆盖全部 28 个表情键，毫秒级、零额外 API 调用，
+// 所以语音对话不会变慢。
+//
+// 【关于"用 AI 判断"】
+// 这是一个实时 NLP 情绪判断（读整句、按权重打分），不是"让模型吐标签"。
+// 如果以后想换成"再让 LLM 单独判一句情绪"，只需把 judge() 换成一次
+// 轻量 LLM 调用即可，接口不变（见文件底部 EmotionClassifier.judge）。
+// ============================================================================
+
 'use strict';
 
 const { EXPRESSION_KEYS } = require('./expression-map.js');
 
+// ---------------------------------------------------------------------------
+// 情绪词典：表情键 → [[正则源串, 权重], ...]
+//   权重：短语 1.3 / 强词 1.0 / 弱词 0.6
+//   英文尽量用 \b 词边界，避免 shell/hello、crystal/cry 这种子串误判。
+//   中文无词边界，直接用短语/字。
+// ---------------------------------------------------------------------------
 const LEX = {
+    // —— 开心家族 ——
     happy: [
         ['(太好啦|好耶|耶[!！]|太棒了|好开心|开心极|哈哈[哈]*|嘻嘻|嘿嘿|呵呵[呵]*|笑出声)', 1.3],
         ['(开心|高兴|快乐|欢喜|欣喜|乐)', 1.0],
@@ -118,6 +149,9 @@ const LEX = {
         ['\\bjealous\\b|\\benvy\\b|\\bgreen-eyed\\b', 1.0],
     ],
 
+    // ===================== 2026-11-21 新增：状态类表情 =====================
+    // 这批词让"困/晕/感动/心虚…"直接命中对应表情，而不是退回 happy/neutral。
+    // 英文一律 \\b 词边界；中文无词边界，只用短语，避免"睡"误伤"睡衣"。
     sleepy: [
         ['(困了|困倦|好困|想睡|瞌睡|眼皮沉|熬夜了|哈欠)', 1.2],
         ['\\bsleepy\\b|\\bdrowsy\\b|\\bsomnolent\\b|\\bsleepyhead\\b', 1.0],
@@ -168,18 +202,39 @@ const LEX = {
     ],
 };
 
+// 作用：只识别【紧贴在情绪词前面】的否定，避免远处一个 "no/not" 把整句情绪全削掉。
+// 旧实现拿匹配点前 25 字符做 /not|no|不|没/ 的宽匹配，英文日常句几乎必然命中，
+// 结果几乎所有情绪词都被 ×0.3 → 大量判成 neutral（表情触发率低的隐藏原因）。
+// 现在要求否定词出现在【紧邻末尾】（允许隔 0~2 个短词），如 "not happy"、
+// "don't be sad"、"没什么好开心的"，而 "I don't know, but wow" 里的 wow 不受影响。
 const NEG_RE = /(?:not|never|no|don'?t|can'?t|won'?t|isn'?t|aren'?t|hardly|without|不|没|别|莫|勿)\s+(?:\S+\s+){0,1}$/i;
 
+// 阈值：单情绪累计分低于它 → 进入语气兜底（不再是直接 neutral）
 const NEUTRAL_THRESHOLD = 0.8;
 
+// 作用：无强情绪词时的「语气兜底」——从句子本身的气质推一个表情，
+//       而不是退回 neutral。这正是"不靠固定词穷举"的关键一层。
+// 低强度表情池：随机时只从这里挑，避免突然切到 cry/mad 这种剧烈脸。
 const SOFT_POOL = [
     'gentle_smile', 'smile', 'thoughtful', 'thinking', 'curious',
     'smug', 'playful', 'blush', 'look_down', 'bored', 'love',
     'concerned', 'confused', 'surprised', 'starry_eyes', 'shy',
 ];
 
+// 无强情绪词时，有多大概率给出一个"意外表情"（用户要的意想不到的效果）。
+// 0.42 是实测调出来的：约每 2~3 段（8~12 秒）换一次脸，丰富但不抽风；
+// 且只从 SOFT_POOL 的低强度表情里挑，不会突然切到 cry/mad。
 const SOFT_SURPRISE_P = 0.42;
 
+// ============================================================================
+// 【2026-11-21 新增】情境 signal → 意外表情池
+// ============================================================================
+// 为什么需要它：同一个语气兜底句（"嗯…好吧"）在"刚被夸"和"刚被纠正"之后
+// 应该长两张完全不同的脸。旧版只有一份 SOFT_POOL，与上下文无关 —— 用户
+// 看到的"意外表情"是随机的，不是"合理但意想不到"的。
+// 现在调用方（tts-processor / model-interaction）可以传入当前情境，兜底时
+// 优先从对应池子里挑。仍是纯函数、零 API 调用；不传 signal 时行为完全不变。
+// 每个池子都混入了至少 3 个 11-21 新表情，保证新表情真的有机会被看到。
 const SIGNAL_POOLS = {
     praised:    ['touched', 'proud', 'blush', 'relieved', 'content_squint', 'sparkle'],
     corrected:  ['facepalm', 'guilty', 'trembling', 'look_down', 'concerned', 'dizzy'],
@@ -188,7 +243,7 @@ const SIGNAL_POOLS = {
     tool:       ['scheming', 'curious', 'thinking', 'sparkle', 'mischievous', 'dizzy'],
 };
 
-
+// 情境别名：调用方可能用不同叫法，统一折到上面 5 个池。
 const SIGNAL_ALIAS = {
     just_praised: 'praised', compliment: 'praised', praise: 'praised', '被夸': 'praised',
     just_corrected: 'corrected', criticized: 'corrected', correction: 'corrected', '被纠正': 'corrected',
@@ -209,6 +264,8 @@ function _pickFrom(pool, rng) {
 }
 
 function _toneFallback(clean, rng, signal) {
+    // 【情境优先】有明确的 signal 就直接从该情境池挑 —— 这样"合理但意想不到"
+    // 才成立；否则同一句陈述句在不同上下文长得一模一样，等于没做。
     const sig = _resolveSignal(signal);
     if (sig) return _pickFrom(SIGNAL_POOLS[sig], rng);
 
@@ -216,27 +273,36 @@ function _toneFallback(clean, rng, signal) {
     const bang = (clean.match(/[!！]/g) || []).length;
     const ell = /(\.{3}|…|\.\.\.)/.test(clean);
     const words = clean.trim().split(/\s+/).filter(Boolean).length;
+    // 1) 明确句式信号：问句→好奇/思索，感叹→惊讶，欲言又止→思索
     if (q) return (rng() < 0.5) ? 'curious' : 'thinking';
     if (bang >= 1) return (rng() < 0.5) ? 'surprised' : 'excited';
     if (ell) return (rng() < 0.6) ? 'thoughtful' : 'sad';
+    // 2) 极短回应（"Mm."/"Yeah."）→ 友好微笑或走神，别总是一张中性脸
     if (words <= 3) return (rng() < 0.6) ? 'smile' : 'bored';
-    
+    // 3) 其余：按概率给一个低强度"意外表情"，否则中性
     if (rng() < SOFT_SURPRISE_P) return _pickFrom(SOFT_POOL, rng);
     return 'neutral';
 }
 
+// 兜底：剥离可能残留的 [标签]
 function _stripTags(s) {
     return String(s).replace(/[\\[【]\\s*[A-Za-z0-9_\\u4e00-\\u9fff \\-\\u2010-\\u2015]{1,40}?\\s*[\\]】]/g, '');
 }
 
+// 对一段文本做情绪判断，返回 { key, score, scores, confidence, strong }
+//   strong=true 表示由词典强信号命中；false 表示走的是语气兜底（含随机意外表情）。
+// opts.rng 可注入随机源（单测用），默认 Math.random。
 function classify(text, opts) {
     const rng = (opts && typeof opts.rng === 'function') ? opts.rng : Math.random;
+    // 可选情境 signal（如刚被夸 / 被纠正 / 久别重逢 / 长时间空闲 / 正在执行工具）。
+    // 只在【语气兜底】层生效；词典强命中时完全不影响结果。
     const signal = opts && opts.signal;
     const clean = _stripTags(text || '');
     const low = clean.toLowerCase();
     const scores = {};
     for (const k of EXPRESSION_KEYS) scores[k] = 0;
 
+    // —— 词典打分 ——
     for (const key of EXPRESSION_KEYS) {
         const dict = LEX[key];
         if (!dict) continue;
@@ -248,16 +314,17 @@ function classify(text, opts) {
             let m;
             let guard = 0;
             while ((m = re.exec(low)) !== null) {
-                if (++guard > 200) break;
+                if (++guard > 200) break;       // 防正则灾难（零宽/全局）
                 let weight = w;
                 const before = low.slice(Math.max(0, m.index - 25), m.index);
-                if (NEG_RE.test(before)) weight *= 0.3;
+                if (NEG_RE.test(before)) weight *= 0.3;   // 否定削弱
                 scores[key] += weight;
                 if (m.index === re.lastIndex) re.lastIndex++;
             }
         }
     }
 
+    // —— 信号特征 ——
     const bang = (clean.match(/[!！]/g) || []).length;
     const q = (clean.match(/[?？]/g) || []).length;
     const ell = /(\.{3}|…|\.\.\.)/.test(clean);
@@ -267,6 +334,7 @@ function classify(text, opts) {
     if (q >= 1 && bang === 0) { scores.thinking += 0.5; scores.curious += 0.4; }
     if (ell) { scores.thoughtful += 0.5; scores.sad += 0.3; }
 
+    // —— 取最高分（排除 neutral）——
     let bestKey = 'neutral', best = 0, second = 0;
     for (const k of EXPRESSION_KEYS) {
         if (k === 'neutral') continue;
@@ -275,15 +343,17 @@ function classify(text, opts) {
     }
     const confidence = best > 0 ? best / (best + second + 0.001) : 0;
     const strong = best >= NEUTRAL_THRESHOLD;
+    // 没有强情绪词时不直接判 neutral：交给语气层（含偶尔的意外表情）
     const key = strong ? bestKey : _toneFallback(clean, rng, signal);
     return { key, score: best, scores, confidence, strong };
 }
 
-
+// 只取情绪键（给调用方当"判出的情绪"用）
 function pick(text, opts) {
     return classify(text, opts).key;
 }
 
+// 默认 judge：本地实时分类。以后要换成 LLM 判，只需替换这里。
 function judge(text, opts) {
     return classify(text, opts).key;
 }

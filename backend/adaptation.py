@@ -1,4 +1,25 @@
 # -*- coding: utf-8 -*-
+"""
+强化学习层（Adaptation）——「不是替代，是生态」生态图的
+「开放环境持续适应」组件在桌宠侧的落地。
+
+定位
+----
+reflection.py 只是"记录+给建议（不自动生效）"。本模块更进一步：把用户真实
+反应（responded / ignored / dismissed）当成奖励信号，对效用权重做在线自适应，
+让"打扰成本/社交价值/阈值"随这个用户的实际偏好缓慢漂移——同样的场景，
+老被忽略就自动更保守，常有回应就适度更主动。这是生态图里"强化学习=适应"
+的桌宠侧投影，不是训练大模型。
+
+安全设计（关键）
+----------------
+· 只调"幅度"，不无限漂移：每个可调参数有 [min, max]，单次步长极小；
+· 不改 config 文件本身（config 是用户真相源）：权重增量落 memory/adaptation.json，
+  arbiter 读取时叠加；人可随时删这个文件回到出厂权重；
+· 尊重 reflection 的"建议不自动生效"立场——本模块默认 enabled=false，
+  要显式打开 mind.adaptation.enabled 才生效（避免悄悄改行为）；
+· 全异常回落中性（增量 0）。
+"""
 from __future__ import annotations
 
 import json
@@ -9,19 +30,22 @@ from pathlib import Path
 _STATE = Path(__file__).resolve().parent.parent / "memory" / "adaptation.json"
 
 _FALLBACK = {
-    "enabled": False,
-    "lr": 0.015,
-    "min_samples": 8,
-    "decay_s": 604800.0,
+    "enabled": False,            # 默认关：需显式开启才在线学习
+    "lr": 0.015,                 # 单次学习率
+    "min_samples": 8,            # 至少这么多反馈才开始调
+    "decay_s": 604800.0,         # 增量半衰期（7天）：旧偏好慢慢淡忘
 }
 
+# 可调参数：(初值增量=0, 下限, 上限)  —— 增量叠加到 config 权重/阈值上
 _BOUNDS = {
-    "threshold": (-0.06, 0.06),
-    "w_intrusion": (-0.08, 0.10),
-    "w_social": (-0.10, 0.10),
-    "w_novelty": (-0.08, 0.08),
+    "threshold": (-0.06, 0.06),        # 主动阈值：老被忽略→抬高
+    "w_intrusion": (-0.08, 0.10),      # 打扰权重
+    "w_social": (-0.10, 0.10),         # 社交价值权重
+    "w_novelty": (-0.08, 0.08),        # 新异性权重
 }
 
+# 奖励信号 → 各参数的期望方向（+1 增、-1 减）
+# responded=好时机(更主动)；ignored=烦(更保守)；dismissed=强烦
 _SIGNAL = {
     "responded": {"threshold": -1, "w_intrusion": -1, "w_social": +1, "w_novelty": +0.3},
     "ignored":   {"threshold": +1, "w_intrusion": +1, "w_social": -1, "w_novelty": -0.3},
@@ -74,7 +98,7 @@ def _save(d: dict):
 
 
 def _decay(d: dict, cfg: dict):
-
+    """旧增量按半衰期淡忘，防止一次性事件永久偏置。"""
     try:
         dt = max(0.0, time.time() - float(d.get("updated_at", time.time())))
         factor = 0.5 ** (dt / max(1.0, cfg["decay_s"]))
@@ -85,7 +109,7 @@ def _decay(d: dict, cfg: dict):
 
 
 def observe(outcome: str, *, context: str = "") -> bool:
-
+    """喂入一条用户反应。返回是否真的更新了权重。默认关闭则只累计样本。"""
     cfg = _cfg()
     sig = _SIGNAL.get(str(outcome))
     if not sig:
@@ -110,7 +134,7 @@ def observe(outcome: str, *, context: str = "") -> bool:
 
 
 def deltas() -> dict:
-
+    """当前权重增量（供 arbiter 叠加）。关闭或未达样本数时返回全 0。"""
     cfg = _cfg()
     if not cfg["enabled"]:
         return {k: 0.0 for k in _BOUNDS}
@@ -124,7 +148,7 @@ def deltas() -> dict:
 
 
 def apply_to_weights(weights: dict, threshold: float) -> tuple[dict, float]:
-
+    """把增量叠加到 arbiter 的权重与阈值上（纯函数，不改入参）。"""
     d = deltas()
     try:
         w = dict(weights)
@@ -152,7 +176,7 @@ def reset() -> bool:
         return False
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # 冒烟
     reset()
     for o in ["ignored"] * 10:
         observe(o)
