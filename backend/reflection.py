@@ -33,10 +33,12 @@ import re
 import threading
 from pathlib import Path
 
+from memory_system import state_path
+
 ROOT = Path(__file__).resolve().parent.parent
 MEM_DIR = ROOT / "memory"
-LOG = MEM_DIR / "reflection.jsonl"
-INSIGHTS = MEM_DIR / "reflection_insights.json"
+LOG = Path(state_path("reflection.jsonl", for_write=True))
+INSIGHTS = Path(state_path("reflection_insights.json", for_write=True))
 
 _LOCK = threading.RLock()
 _MIN_OUTCOMES_FOR_REFLECT = 12       # 至少这么多条带结果的记录才反思一次

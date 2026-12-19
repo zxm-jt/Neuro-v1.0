@@ -28,6 +28,8 @@ import re
 import threading
 from pathlib import Path
 
+from memory_system import state_path
+
 ROOT = Path(__file__).resolve().parent.parent
 MEM_DIR = ROOT / "memory"
 PROCEDURAL_FILE = "procedural.json"
@@ -136,7 +138,7 @@ def reinforce(text: str, delta: float = 0.05) -> bool:
 
 # ============ 程序记忆（procedural.json） ============
 def _proc_path() -> Path:
-    return MEM_DIR / PROCEDURAL_FILE
+    return Path(state_path(PROCEDURAL_FILE, for_write=True))
 
 
 def _load_proc() -> dict:
@@ -153,8 +155,9 @@ def _load_proc() -> dict:
 
 def _save_proc(d: dict) -> bool:
     try:
-        MEM_DIR.mkdir(parents=True, exist_ok=True)
-        with open(_proc_path(), "w", encoding="utf-8") as f:
+        p = _proc_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False, indent=2)
         return True
     except Exception:

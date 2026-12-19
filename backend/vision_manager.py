@@ -193,9 +193,16 @@ def _cfg_distill(key: str, default):
 
 
 def _journal_path() -> str:
-    """视觉观察流水账（持久记录："就算我不说话，它也记录下来"）。"""
-    here = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(here, "..", "memory", "vision_journal.jsonl")
+    """视觉观察流水账（持久记录："就算我不说话，它也记录下来"）。
+
+    2026-12-19：归位到 memory/state/vision_journal.jsonl，不再和长期记忆混放。
+    """
+    try:
+        import memory_system as _ms
+        return _ms.state_path("vision_journal.jsonl", for_write=True)
+    except Exception:
+        here = os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(here, "..", "memory", "state", "vision_journal.jsonl")
 
 
 #: 蒸馏提示词：把一段客观观察凝成"她自己的私人笔记"（英文第一人称，

@@ -109,7 +109,7 @@ class ConfigLoader {
                 "stream_url": "ws://127.0.0.1:1000/v1/asr_stream"
             },
             "memory": {
-                "file_path": "memory/text_database.txt",
+                "file_path": "memory/state/text_database.txt",
                 "check_url": "http://127.0.0.1:7878/check"
             },
             "vision": {

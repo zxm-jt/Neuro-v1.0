@@ -48,19 +48,62 @@ def _load_full_cfg():
         return {}
 
 # 记忆目录（统一放 memory/，不碰 C 盘、不分两份）
+#   memory/           长期记忆库（本模块独占）：resident.json / memories.json /
+#                     working.json / memory_last_forget.txt
+#   memory/state/     其它模块的运行态（procedural.json、intent.json、reflection*…）
+#   memory/_internal/ 历史归档与备份（不参与运行）
+# 旧版本把 state 那些文件直接散在 memory/ 根下；state_path() 第一次访问时会
+# 自动把它们迁到 memory/state/，所以升级不需要手工搬文件。
 MEM_DIR = os.path.join(PROJECT_ROOT, "memory")
+STATE_DIR_NAME = "state"
+STATE_DIR = os.path.join(MEM_DIR, STATE_DIR_NAME)
 
 RESIDENT_FILE = "resident.json"      # 常驻层
 MEMORIES_FILE = "memories.json"      # 情景片段
 LEGACY_FILE = "memory_store.json"    # 旧格式（迁移后改名 .legacy）
 LAST_FORGET_FILE = "memory_last_forget.txt"
 
+
+def state_dir(for_write=False):
+    """返回 memory/state/；这是所有辅助运行态文件的唯一落点。"""
+    if for_write:
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+        except Exception:
+            pass
+    return STATE_DIR
+
+
+def state_path(name, for_write=False):
+    """返回 memory/state/<name>；旧位置 memory/<name> 存在时自动迁移过去。
+
+    供其它模块（习惯/反思/意图/声纹/视觉流水…）统一落盘，避免运行态文件和
+    长期记忆库混在同一层目录里。失败时退回旧路径，绝不因此让调用方崩掉。
+    """
+    new = os.path.join(STATE_DIR, name)
+    old = os.path.join(MEM_DIR, name)
+    try:
+        if not os.path.exists(new) and os.path.exists(old):
+            os.makedirs(STATE_DIR, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except Exception:
+                return old
+        if for_write:
+            parent = os.path.dirname(new)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+        return new
+    except Exception:
+        return new
+
 # ===== 默认参数（config.json 的 memory 段可覆盖）=====
 DEFAULT_HALF_LIFE_DAYS = 3.0     # 时间衰减半衰期（天）：3 天记不清一半，像人会淡忘
 DEFAULT_FORGET_SCORE = 1.0       # 分数低于此值的片段会被删除
-MAX_FRAGMENTS = 48               # 片段总容量上限（人记不住几百条琐事）
+MAX_FRAGMENTS = 32               # 片段总容量上限（缺省；config.memory.max_fragments 可覆盖）
 MAX_PER_SESSION = 2              # 一轮对话最多沉淀几条印象
 MAX_FRAGMENT_CHARS = 160         # 单条印象最多几字（只留大意，不存原话）
+MAX_INJECT_CHARS = 420           # 每轮注入的情景片段总字数硬上限（防注意力稀释）
 
 def trim_fragment(text, cap=None):
     """把一条印象截到 cap 以内，但**不在词中间切**。
@@ -83,7 +126,7 @@ def trim_fragment(text, cap=None):
     if i >= int(cap * 0.5):
         head = head[:i]
     return head.rstrip(" ,;:-") + "…"
-KEEP_MIN_IMPORTANCE = 8          # 重要性 >= 此值的片段永不过期
+KEEP_MIN_IMPORTANCE = 9          # 重要性 >= 此值的片段永不过期（对齐总结 prompt：9-10 是核心身份/长期项目）
 
 # 检索阈值
 # 【语义模式】（启用 embedding）下的阈值：embedding-3 的基础相似度偏高
@@ -130,6 +173,14 @@ RESIDENT_RULES = [
 
 def _cfg_memory():
     return _load_full_cfg().get("memory") or {}
+
+
+def _max_fragments():
+    """记忆库硬容量：从 config.json 读，缺省 32。"""
+    try:
+        return max(1, int(_cfg_memory().get("max_fragments", 32)))
+    except Exception:
+        return 32
 
 
 def _path(name):
@@ -565,7 +616,7 @@ def add_fragment(text, tags=None, importance=5, ts=None, mood=None):
             return True
     frags.append(_new_fragment(text, tags, importance, ts, mood))
     # 条数上限保护
-    if len(frags) > MAX_FRAGMENTS:
+    if len(frags) > _max_fragments():
         frags = _prune_to_limit(frags)
     _save_memories(frags)
     return True
@@ -883,14 +934,27 @@ def recall_context(user_text, force=False):
     """构造可注入的【回忆】文本；无命中返回 ""（记忆保持沉默）。
 
     命中时只给最相关的 1~2 条片段，并要求模型“只有自然才融入，不要复述”。
+    【2026-12-19 注意力护栏】即使命中 2 条，总字数也不超过 MAX_INJECT_CHARS，
+    避免把整库片段铺进 system prompt 稀释人格/当前对话。
     """
     hits = retrieve(user_text, force=force)
     if not hits:
         return ""
     lines = ["【Recollection】",
              "Weave in ONLY if it fits the moment naturally; never recite these as a list."]
+    try:
+        cap = int(_cfg_memory().get("max_inject_chars", MAX_INJECT_CHARS))
+    except Exception:
+        cap = MAX_INJECT_CHARS
+    used = 0
     for f, _ in hits:
-        lines.append("- " + f.get("text", "").strip())
+        text = trim_fragment(f.get("text", ""), 160)
+        if used + len(text) > cap:
+            break
+        lines.append("- " + text)
+        used += len(text)
+    if used == 0:
+        return ""
     # 【2026-11-15 升级 B12 —— hits 从未增长，遗忘曲线设计失效】
     # 旧代码片段 hits 字段从头到尾没有任何 `+=1` 写入点，永远是 0，
     # 于是 score_of / retrieve 里的 "被反复想起更难遗忘" 加成形同虚设。
@@ -959,7 +1023,8 @@ def proactive_hint():
     frag = recall_for_proactive()
     if not frag:
         return ""
-    return "【A memory you may use if it fits】\n- " + frag
+    # 【2026-12-19】主动搭话只给一条、且压到 120 字以内：她随口提一句，不背书。
+    return "【A memory you may use if it fits】\n- " + trim_fragment(frag, 120)
 
 
 # ============ 遗忘（深化时间衰减）============
@@ -967,11 +1032,15 @@ def score_of(item, half_life, keep_min):
     """遗忘打分：importance * 时间衰减 + 引用微弱加成。
 
     重要性 >= keep_min 的记忆返回极大值（永不过期）。
+    【遗忘分级】9-10 = 核心身份/长期项目，永不忘；8 = 重要，半衰期 ×3
+    （约 3 天才忘一半 → 实际要 ~25 天才沉底）；<=7 = 普通琐事，按半衰期衰减。
     """
     imp = int(item.get("importance", 5))
     if imp >= keep_min:
         return 9999.0
     age = _age_days(item.get("ts", ""))
+    # 重要的事忘得慢：importance=8 的记忆半衰期 ×3
+    half_life = half_life * (3.0 if imp >= 8 else 1.0)
     decay = 0.5 ** (age / max(0.1, half_life))
     # 引用越多记得越牢，但引用本身的加成也随年龄衰减（越久没被想起越淡）。
     # 【2026-11-08 深化】引用系数 0.12→0.08：不想让"被提过几次"就永久免疫遗忘，
@@ -984,7 +1053,7 @@ def _prune_to_limit(frags):
     half_life = float(cfg.get("half_life_days", DEFAULT_HALF_LIFE_DAYS))
     keep_min = int(cfg.get("keep_min_importance", KEEP_MIN_IMPORTANCE))
     scored = sorted(frags, key=lambda f: score_of(f, half_life, keep_min))
-    return scored[-MAX_FRAGMENTS:]
+    return scored[-_max_fragments():]
 
 
 def forget():
@@ -1006,13 +1075,14 @@ def forget():
         print(f"[memory] 清理遗留 workspace_gist 碎片 {len(_legacy)} 条", flush=True)
     kept = [(score_of(f, half_life, keep_min), f) for f in frags]
     kept = [(s, f) for (s, f) in kept if s >= threshold]
-    if len(kept) > MAX_FRAGMENTS:
+    limit = _max_fragments()
+    if len(kept) > limit:
         kept.sort(key=lambda x: x[0], reverse=True)
-        kept = kept[:MAX_FRAGMENTS]
+        kept = kept[:limit]
     kept_items = [f for (_, f) in kept]
     removed = _total_in - len(kept_items)
     if removed > 0:
-        print(f"[memory] 遗忘：删除 {removed} 条，保留 {len(kept_items)} 条", flush=True)
+        print(f"[memory] 遗忘：删除 {removed} 条，保留 {len(kept_items)} 条（上限 {limit}）", flush=True)
     _save_memories(kept_items)
     return len(kept_items), removed
 
@@ -1261,7 +1331,7 @@ def session_end(messages, closing=False):
     wk = maybe_weekly_maintenance()
     removed += wk[1] if wk else 0
     print(f"[memory] 本轮留 {n} 条印象；视觉临时清理 {n_visual_removed} 条；"
-          f"当前共 {kept} 条（上限 {MAX_FRAGMENTS}）", flush=True)
+          f"当前共 {kept} 条（上限 {_max_fragments()}）", flush=True)
     # 【阶段4 离线巩固】会话结束时更新习惯 + 生成"明天想做的事"。
     # 压缩已在上面做过（forget + weekly），这里不重复；只做习惯/明日意图。
     # 惰性 import + try：巩固失败绝不影响 session_end 原返回值。
@@ -1314,8 +1384,8 @@ def drop_vision_ephemeral():
 # ============ 周度整理 ============
 WEEKLY_INTERVAL_DAYS = 7.0
 WEEKLY_FORGET_SCORE = 0.8
-# 【2026-11-08 深化遗忘】周度兜底从 21 天缩到 14 天：琐事两周内没被想起就该淡掉，
-# 只有 importance>=keep_min_importance(8) 的核心记忆才长期保留。
+# 【2026-11-08 深化遗忘】周度兜底从 21 天缩到 14 天：琐事两周内没被想起就该淡掉。
+# 8 分是"重要"，半衰期 ×3（约 25 天才沉底）；9-10 分才是核心身份，永不过期。
 WEEKLY_MAX_AGE_DAYS = 14.0
 WEEKLY_HALF_LIFE = 3.0
 
@@ -1350,15 +1420,17 @@ def weekly_maintenance():
     frags = load_memories()
     if not frags:
         return 0, 0
+    cfg = _cfg_memory()
     half_life = WEEKLY_HALF_LIFE
     threshold = WEEKLY_FORGET_SCORE
-    keep_min = KEEP_MIN_IMPORTANCE
+    keep_min = int(cfg.get("keep_min_importance", KEEP_MIN_IMPORTANCE))
+    max_age = float(cfg.get("weekly_max_age_days", WEEKLY_MAX_AGE_DAYS))
     kept, removed = [], 0
     for f in frags:
         sc = score_of(f, half_life, keep_min)
         age = _age_days(f.get("ts", ""))
         imp = int(f.get("importance", 5))
-        if sc < threshold or (age > WEEKLY_MAX_AGE_DAYS and imp < 7):
+        if sc < threshold or (age > max_age and imp < 7):
             removed += 1
         else:
             kept.append(f)

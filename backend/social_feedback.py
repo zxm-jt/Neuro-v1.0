@@ -25,8 +25,10 @@ import json
 import time
 from pathlib import Path
 
+from memory_system import state_path
+
 ROOT = Path(__file__).resolve().parent.parent
-STATE = ROOT / "memory" / "social_feedback.json"
+STATE = Path(state_path("social_feedback.json", for_write=True))
 CONFIG = ROOT / "config.json"
 
 _DEFAULTS = {

@@ -27,6 +27,8 @@ import time
 import uuid
 from pathlib import Path
 
+from memory_system import state_path
+
 import cognition as _cg
 import drive_client as _dc
 import persona as _persona
@@ -37,7 +39,7 @@ LOCK = threading.RLock()
 # 而且从没人清过 —— 旧句子会永远挂在下一轮 prompt 里。落盘之后：
 #   · 重启后仍记得"你昨天说了一句她当时没接的话"（跨天连续性）；
 #   · 她一旦开口（任何一轮真的说话）就把这些标记为已答，不再阴魂不散。
-UNHEARD_FILE = Path(__file__).resolve().parent.parent / "memory" / "unheard.jsonl"
+UNHEARD_FILE = Path(state_path("unheard.jsonl", for_write=True))
 UNHEARD_MAX_AGE_S = 36 * 3600.0     # 超过一天半的旧话不再注入（记进记忆库即可）
 UNHEARD_FILE_MAX = 200              # 文件行数上限，防无限增长
 

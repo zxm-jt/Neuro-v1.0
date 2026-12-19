@@ -27,10 +27,12 @@ import threading
 import time
 from pathlib import Path
 
+from memory_system import state_path
+
 ROOT = Path(__file__).resolve().parent.parent
 MEM_DIR = ROOT / "memory"
-TOMORROW = MEM_DIR / "tomorrow.json"
-CONSOLIDATE_LOG = MEM_DIR / "consolidation.jsonl"
+TOMORROW = Path(state_path("tomorrow.json", for_write=True))
+CONSOLIDATE_LOG = Path(state_path("consolidation.jsonl", for_write=True))
 
 _LOCK = threading.RLock()
 _MIN_FRAGS_FOR_HABIT = 3
@@ -110,7 +112,7 @@ def form_habits() -> dict:
     return {"formed": formed}
 
 
-INSIGHTS = MEM_DIR / "reflection_insights.json"
+INSIGHTS = Path(state_path("reflection_insights.json", for_write=True))
 
 
 # ============ ③ 明日意图 ============

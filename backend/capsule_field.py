@@ -41,8 +41,14 @@ except Exception:  # pragma: no cover
     _json_ut = json
     _Path_ut = Path
 
+try:
+    from memory_system import state_path as _state_path
+except Exception:  # pragma: no cover
+    def _state_path(name, for_write=False):
+        return str(_Path_ut(__file__).resolve().parent.parent / "memory" / name)
+
 _LOCK = threading.RLock()
-_STATE = _Path_ut(__file__).resolve().parent.parent / "memory" / "capsules.json"
+_STATE = _Path_ut(_state_path("capsules.json", for_write=True))
 _DIM = 64
 _CACHE: dict | None = None
 

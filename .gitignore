@@ -17,7 +17,8 @@ backend/backend.log
 backend/chat_log.txt
 backend/chat_log.txt.bak*
 cache/
-memory/
+# 只忽略用户数据本身；目录说明文档需要随工程分发
+memory/*
 !memory/README.md
 flybridge/state/
 flybridge/data/

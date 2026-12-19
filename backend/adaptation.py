@@ -27,7 +27,9 @@ import math
 import time
 from pathlib import Path
 
-_STATE = Path(__file__).resolve().parent.parent / "memory" / "adaptation.json"
+from memory_system import state_path
+
+_STATE = Path(state_path("adaptation.json", for_write=True))
 
 _FALLBACK = {
     "enabled": False,            # 默认关：需显式开启才在线学习

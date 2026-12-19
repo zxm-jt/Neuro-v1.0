@@ -273,7 +273,7 @@ class VoiceChatInterface {
         
         
         // 记忆文件路径（相对应用根目录；三个记忆文件统一在 memory\ 下）
-        this.memoryFilePath = this.config.memory?.file_path || 'memory/text_database.txt';
+        this.memoryFilePath = this.config.memory?.file_path || 'memory/state/text_database.txt';
         this.memoryCheckUrl = this.config.memory?.check_url || 'http://127.0.0.1:7878/check';
 
         // —— 回答门控状态（「想回答才回答」）——

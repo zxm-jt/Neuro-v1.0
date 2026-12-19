@@ -671,7 +671,7 @@ function ensureConfigExists() {
             "memory": {
                 // 相对路径，相对应用根目录（项目根目录）。
                 // 三个记忆文件统一放 memory\ 子目录，别再散在根目录和桌面。
-                "file_path": "memory/text_database.txt",
+                "file_path": "memory/state/text_database.txt",
                 "check_url": "http://127.0.0.1:7878/check"
             },
             "vision": {

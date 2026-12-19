@@ -29,8 +29,10 @@ import time
 import threading
 from pathlib import Path
 
+from memory_system import state_path
+
 _LOCK = threading.RLock()
-_STATE = Path(__file__).resolve().parent.parent / "memory" / "tool_audit.jsonl"
+_STATE = Path(state_path("tool_audit.jsonl", for_write=True))
 
 _FALLBACK = {"enabled": True, "enforce": False, "audit": True}
 

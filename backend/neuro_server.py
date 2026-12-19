@@ -84,6 +84,7 @@ SR = 16000  # 统一 16k 采样率（在线 ASR 与本地预处理共用）
 # 密钥覆盖进 config.json 的内容，所以下面这些函数既不关心密钥来源，
 # 也不会因为 config.json 里 api_key 留空而拿到空值。
 import secret_store  # noqa: E402  (必须在 CONFIG_FILE 之后导入，同目录模块)
+import memory_system  # noqa: E402  (统一记忆路径/注入入口，声纹状态也走 memory/state/)
 
 
 def _load_cfg_dict():
@@ -3966,8 +3967,7 @@ async def _warmup_edge_tts(force=False):
 # 【用法】前端录 3~5 秒你的声音 → POST /v1/voiceprint/enroll（WAV 字节）→
 #        存到 memory/speaker_profile.json；运行时每段语音都跟它比对，
 #        "不像你"的人声段（多半是她的回声）直接丢弃，并记录来源。
-_VOICE_PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                   "..", "memory", "speaker_profile.json")
+_VOICE_PROFILE_PATH = memory_system.state_path("speaker_profile.json", for_write=True)
 _VOICE_SIM_THRESHOLD = float(os.environ.get("NEURO_VOICE_SIM", "0.70"))
 # 自动注册用的累计缓冲区（还没注册声纹时，攒够 3 秒就注册）
 _VOICE_ENROLL_ACC = {"pcm": [], "dur": 0.0}

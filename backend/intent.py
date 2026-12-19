@@ -35,7 +35,9 @@ import json
 import time
 from pathlib import Path
 
-_STATE = Path(__file__).resolve().parent.parent / "memory" / "intent.json"
+from memory_system import state_path
+
+_STATE = Path(state_path("intent.json", for_write=True))
 
 _FALLBACK = {
     "enabled": True,
