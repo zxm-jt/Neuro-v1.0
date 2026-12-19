@@ -1220,31 +1220,27 @@ function waitForModel(model, timeoutMs = 60000) {
 // （我是谁、什么时候、我们一起干了什么、你要求我做什么），再叠加遗忘机制。
 // 触发时机：关闭时 / Ctrl+C 前 / 每 3 分钟周期。
 //
-// 难点：voice-chat.trimMessages() 会把旧消息裁掉，所以不能用"已总结条数"当游标
-//（下标会整体前移 → 重复总结）。也不能只用"最后一条的指纹"（它被裁掉后游标就丢了）。
-// 解决：记录【已总结消息的指纹集合】，每次只提交"不在集合里的"新发言。
-// 集合有上限（只保留最近 120 条），避免无限增长。
-const _SUMMARIZED_MAX = 120;
-let _summarizedSet = new Set();
-
-function _fingerprint(msg) {
-    // role + 内容前 80 字，够稳定也够快
-    return msg.role + '|' + String(msg.content || '').slice(0, 80);
-}
+// 【2026-12-19 修 —— 退出不存记忆的根因】旧版用"role+正文前80字"指纹判断
+// 哪些发言已经总结过：只要 cmd 重复说过一句同样的话（"那再见了。"/"hi"/"嗯。"），
+// 新发言的指纹和几十分钟前那次完全相同 → 被当成"已总结"直接过滤掉；
+// 若上一句恰好也被过滤，fresh 只剩 1 条 → fresh.length < 2 整个跳过。
+// 退出时实测 1 秒就报"未返回记忆文本"且后端零请求，就是这条路径。
+// 现在改为【按消息对象身份】记账（WeakSet）：同一对象只算一次，trimMessages
+// 裁剪后保留下来的还是同一批对象引用，重复说同一句话仍是新消息。
+const _summarizedMsgs = new WeakSet();
 
 function _pickFreshDialogue(dialogue) {
-    const fresh = dialogue.filter(m => !_summarizedSet.has(_fingerprint(m)));
-    return fresh;
+  return dialogue.filter(m => m && !_summarizedMsgs.has(m));
 }
 
 function _markSummarized(fresh) {
-    for (const m of fresh) _summarizedSet.add(_fingerprint(m));
-    // 控制集合大小：超了就清空重来（此时会重复总结一轮，但不会无限增长）
-    if (_summarizedSet.size > _SUMMARIZED_MAX) {
-        console.log('[memory] 已总结指纹超过上限，重置游标');
-        _summarizedSet = new Set();
-        for (const m of fresh) _summarizedSet.add(_fingerprint(m));
-    }
+  for (const m of fresh) {
+    if (m && typeof m === 'object') _summarizedMsgs.add(m);
+  }
+}
+
+function _memoryPayload(msgs) {
+  return (msgs || []).map(m => ({ role: m.role, content: String(m.content == null ? '' : m.content) }));
 }
 
 // 【2026-11-08 退出显性输出】是否处于退出流程。放在 flushMemoryToBackend
@@ -1252,63 +1248,97 @@ function _markSummarized(fresh) {
 // 周期自动总结时为 false → 不打扰；退出时置 true → 回报主进程写退出报告。
 let _exitReporting = false;
 
-function flushMemoryToBackend() {
+let _memoryFlushInflight = null;
+
+// 返回一个 Promise（永远 resolve 成结果对象，不 reject），便于退出流程
+// 区分「没有新对话」「成功（含 LLM 判定无值得记的）」「失败」并如实上报。
+function flushMemoryToBackend(opts) {
+  opts = opts || {};
+  if (_memoryFlushInflight) {
+    // 周期总结正在跑：等它结束再检查剩余新消息，避免两边把同一段发两遍。
+    return _memoryFlushInflight.then(() => flushMemoryToBackend(opts),
+      () => flushMemoryToBackend(opts));
+  }
+  const reportExit = _exitReporting || !!opts.closing;
+  const report = (payload) => {
+    if (!reportExit) return;
+    try { _ipcR.send('exit-memory-text', payload); } catch (e) { /* 忽略 */ }
+  };
+  const run = async () => {
     try {
-        if (!voiceChat) return;
-        const all = (voiceChat.messages || []).filter(m => m.role !== 'system');
-        const fresh = _pickFreshDialogue(all);
-        if (fresh.length < 2) return;             // 新增对话太少，不值得总结
-        // 后端要跑 LLM 概括，需要正常的长请求（不能用 sendBeacon，它不支持长耗时）
-        return fetch('http://127.0.0.1:6006/v1/memory/session_end', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messages: fresh }),
-        })
-            .then(r => r.json())
-            .then(r => {
-                if (r && r.status === 'success') {
-                    _markSummarized(fresh);
-                    console.log(`[memory] 已总结本段对话（${fresh.length} 条发言）：新增 ${r.added} 条记忆，遗忘后保留 ${r.kept} 条（删除 ${r.removed} 条）`);
-                    // 【2026-11-08 退出显性输出】只在退出流程里把本轮新增记忆
-                    // 文本回报主进程（周期自动总结不打扰）。主进程写进退出报告、
-                    // 控制台窗口和 logs/last_exit.txt，让用户看见"她记住了什么"。
-                    if (_exitReporting) {
-                        try {
-                            _ipcR.send('exit-memory-text', {
-                                texts: Array.isArray(r.added_texts) ? r.added_texts : [],
-                                stats: { added: r.added, kept: r.kept, removed: r.removed }
-                            });
-                        } catch (e) { /* 忽略 */ }
-                    }
-                } else {
-                    console.warn('[memory] 总结未成功', r);
-                }
-            })
-            .catch(e => console.warn('[memory] 总结请求失败', e));
+      if (!voiceChat) {
+        report({ error: 'voiceChat 未就绪' });
+        return { ok: false, reason: 'no-voicechat' };
+      }
+      const all = (voiceChat.messages || [])
+        .filter(m => m && (m.role === 'user' || m.role === 'assistant'));
+      const fresh = _pickFreshDialogue(all);
+      if (!fresh.length) {
+        console.log('[memory] 没有新的对话需要总结');
+        report({ empty: true });
+        return { ok: true, empty: true };
+      }
+      // 后端要跑 LLM 概括，需要正常的长请求（不能用 sendBeacon，它不支持长耗时）
+      const resp = await fetch('http://127.0.0.1:6006/v1/memory/session_end', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: _memoryPayload(fresh),
+          closing: !!opts.closing,
+        }),
+      });
+      const r = await resp.json();
+      if (r && r.status === 'success') {
+        _markSummarized(fresh);
+        console.log(`[memory] 已总结本段对话（${fresh.length} 条发言）：新增 ${r.added} 条记忆，遗忘后保留 ${r.kept} 条（删除 ${r.removed} 条）`);
+        // 【2026-11-08 退出显性输出】只在退出流程里把本轮新增记忆
+        // 文本回报主进程（周期自动总结不打扰）。主进程写进退出报告、
+        // 控制台窗口和 logs/last_exit.txt，让用户看见"她记住了什么"。
+        report({
+          texts: Array.isArray(r.added_texts) ? r.added_texts : [],
+          stats: { added: r.added, kept: r.kept, removed: r.removed }
+        });
+        return { ok: true, result: r };
+      }
+      console.warn('[memory] 总结未成功', r);
+      report({ error: (r && r.message) || '后端返回异常' });
+      return { ok: false, reason: 'backend', result: r };
     } catch (e) {
-        console.warn('[memory] 总结请求失败', e);
+      console.warn('[memory] 总结请求失败', e);
+      report({ error: String((e && e.message) || e) });
+      return { ok: false, reason: 'network' };
     }
+  };
+  _memoryFlushInflight = run().then((r) => {
+    _memoryFlushInflight = null;
+    return r;
+  }, (e) => {
+    _memoryFlushInflight = null;
+    return { ok: false, reason: 'error', error: String(e && e.message || e) };
+  });
+  return _memoryFlushInflight;
 }
 
 // 关闭（点 ×）时保存：走 keepalive，保证请求能发出去
 let _memorySaved = false;
 window.onbeforeunload = () => {
-    if (voiceChat) voiceChat.stopRecording();
-    if (!_memorySaved) {
-        _memorySaved = true;
-        try {
-            if (!voiceChat) return;
-            const all = (voiceChat.messages || []).filter(m => m.role !== 'system');
-            const fresh = _pickFreshDialogue(all);
-            if (fresh.length < 2) return;
-            fetch('http://127.0.0.1:6006/v1/memory/session_end', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ messages: fresh, closing: true }),
-                keepalive: true,
-            }).catch(() => { /* 关闭中，忽略 */ });
-        } catch (_) { /* 忽略 */ }
-    }
+  if (voiceChat) voiceChat.stopRecording();
+  if (!_memorySaved) {
+    _memorySaved = true;
+    try {
+      if (!voiceChat) return;
+      const all = (voiceChat.messages || [])
+        .filter(m => m && (m.role === 'user' || m.role === 'assistant'));
+      const fresh = _pickFreshDialogue(all);
+      if (!fresh.length) return;
+      fetch('http://127.0.0.1:6006/v1/memory/session_end', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: _memoryPayload(fresh), closing: true }),
+        keepalive: true,
+      }).catch(() => { /* 关闭中，忽略 */ });
+    } catch (_) { /* 忽略 */ }
+  }
 };
 
 // 主进程在 Ctrl+C / 退出前会发这个事件，让我们先存记忆。
@@ -1357,22 +1387,16 @@ _ipcR.on('flush-memory', () => {
     // 置上独立标志让总结结果回报主进程，写进退出报告。
     // 用独立标志而不是 _quitting —— 后者是 farewell-and-quit 的幂等锁。
     _exitReporting = true;
-    const p = flushMemoryToBackend();
-    if (p && typeof p.then === 'function') {
-        p.then(() => {
-            console.log('[memory] 总结流程结束，通知主进程可以退出');
-            try { _ipcR.send('memory-flushed'); } catch (e) { /* 忽略 */ }
-        }).catch(() => {
-            try { _ipcR.send('memory-flushed'); } catch (e) { /* 忽略 */ }
-        });
-    } else {
-        // 没有需要总结的新内容（对话太少），直接回报
+    flushMemoryToBackend({ closing: true }).then(() => {
+        console.log('[memory] 总结流程结束，通知主进程可以退出');
         try { _ipcR.send('memory-flushed'); } catch (e) { /* 忽略 */ }
-    }
+    }).catch(() => {
+        try { _ipcR.send('memory-flushed'); } catch (e) { /* 忽略 */ }
+    });
 });
 
 // 周期自动总结（每 3 分钟）：异常退出也不会丢太多记忆
-setInterval(flushMemoryToBackend, 3 * 60 * 1000);
+setInterval(() => { flushMemoryToBackend(); }, 3 * 60 * 1000);
 
 // ===== Ctrl+Alt+Q / 点× / 桌面bat：静音麦克风 + 静默保存记忆 → 退出 =====
 // 按你的要求：关闭时【不要告别】（不再念"bye"），而是直接把麦克风静音
@@ -1396,15 +1420,16 @@ _ipcR.on('farewell-and-quit', async () => {
     } catch (e) { /* 忽略 */ }
 
     // 2) 静默保存本段对话（不再念告别语，直接总结进记忆）
-    //    【2026-10-30】加超时上限：后端总结走 LLM（DeepSeek 推理 + 代理），
-    //    慢的时候会把"关闭并总结"卡住、app 退不掉。现在最多等 12 秒；
-    //    后端已改成【先写原文再总结】，所以即使这里超时，这轮对话也已经落盘。
+    //    【2026-12-19】等待上限 22 秒（后端 LLM 截止 20 秒，主进程兜底 30 秒）。
+    //    旧版 12 秒比后端总结截止还短：稍慢一点就被前端提前判超时 →
+    //    通知主进程退掉 → 后端被 kill，记忆没写完。现在 closing:true 让后端
+    //    正常结束时清理 working 现场；失败时保留现场供下次启动恢复。
     try {
-        await Promise.race([
-            flushMemoryToBackend(),
-            new Promise((resolve) => setTimeout(resolve, 12000)),
+        const _r = await Promise.race([
+            flushMemoryToBackend({ closing: true }),
+            new Promise((resolve) => setTimeout(() => resolve({ ok: false, reason: 'timeout' }), 22000)),
         ]);
-        console.log('[exit] 记忆已保存');
+        console.log('[exit] 记忆保存流程结束:', JSON.stringify(_r));
     } catch (e) {
         console.warn('[exit] 记忆保存失败，仍将退出', e);
     }

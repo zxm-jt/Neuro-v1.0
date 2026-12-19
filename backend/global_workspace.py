@@ -342,14 +342,12 @@ def block() -> str:
     try:
         ws = get_ws()
         ws.ignite()
-        new_gists = ws.consolidate()
-        if new_gists:
-            try:
-                import memory_system as _mem
-                for g in new_gists:
-                    _mem.add_fragment(g, tags=["workspace_gist"], importance=7)
-            except Exception:
-                pass
+        # gists 只留在全局工作台（workspace.json + [Workspace] 提示块）里；
+        # 【2026-12-19 修】旧版还把每条 gist 写进长期记忆库（tags=workspace_gist,
+        # importance=7）。gist 只是原始台词的抽取式截断，结果 48 条容量被
+        # 原始碎句占满，真正由 session_end 总结出的印象一写入就被 forget()
+        # 按分数淘汰 → 表现就是"退出不保存记忆"。长期记忆只走 session_end。
+        ws.consolidate()
         ws.save()
         _txt = ws.prompt_block()
         try:

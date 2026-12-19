@@ -1467,6 +1467,19 @@ try {
 ipcMain.on('exit-memory-text', (e, payload) => {
     _exitMemoryReported = true;
     try {
+        // 【2026-12-19 修】渲染进程现在对三种结果都会回报，不再让"没有新对话 /
+        // 请求失败 / 超时"统统显示成同一句"未返回记忆文本"。
+        if (payload && payload.empty) {
+            _exitSay('[4/4] 记忆总结：本轮没有新的对话需要保存（之前的对话已由周期总结保存）。');
+            _writeExitReport();
+            return;
+        }
+        if (payload && payload.error) {
+            _exitSay('[4/4] 记忆总结失败（' + String(payload.error).slice(0, 80) + '）：'
+                + '本段对话仍在 working 现场，下次启动会自动恢复。');
+            _writeExitReport();
+            return;
+        }
         const texts = (payload && Array.isArray(payload.texts)) ? payload.texts : [];
         const stats = (payload && payload.stats) || {};
         _exitSay('[4/4] 记忆总结完成：新增 ' + (stats.added ?? 0) + ' 条，'

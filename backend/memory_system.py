@@ -997,13 +997,20 @@ def forget():
     frags = load_memories()
     if not frags:
         return 0, 0
+    _total_in = len(frags)
+    # 【2026-12-19】清掉历史遗留的 workspace_gist 碎片：它们是 [Workspace]
+    # 的原始台词截断，曾经把记忆容量占满并挤掉真正总结出的印象。
+    _legacy = [f for f in frags if "workspace_gist" in (f.get("tags") or [])]
+    if _legacy:
+        frags = [f for f in frags if "workspace_gist" not in (f.get("tags") or [])]
+        print(f"[memory] 清理遗留 workspace_gist 碎片 {len(_legacy)} 条", flush=True)
     kept = [(score_of(f, half_life, keep_min), f) for f in frags]
     kept = [(s, f) for (s, f) in kept if s >= threshold]
     if len(kept) > MAX_FRAGMENTS:
         kept.sort(key=lambda x: x[0], reverse=True)
         kept = kept[:MAX_FRAGMENTS]
     kept_items = [f for (_, f) in kept]
-    removed = len(frags) - len(kept_items)
+    removed = _total_in - len(kept_items)
     if removed > 0:
         print(f"[memory] 遗忘：删除 {removed} 条，保留 {len(kept_items)} 条", flush=True)
     _save_memories(kept_items)
@@ -1089,8 +1096,8 @@ def summarize_dialogue(messages):
     返回 [{"text": "...", "tags": [...], "importance": 1~10}, ...]
     """
     if not messages or len(messages) < 2:
-        print("[memory] 对话不足 2 条，跳过 LLM 总结（无实质内容可记）")
-        return []
+        print("[memory] 对话不足 2 条，跳过 LLM 总结")
+        return None
 
     cfg_all = _cfg_memory()
     llm = _load_full_cfg().get("llm") or {}
@@ -1099,7 +1106,9 @@ def summarize_dialogue(messages):
     api_url = llm.get("upstream_url", "https://api.deepseek.com") + "/chat/completions"
     model = llm.get("model", "deepseek-chat")
     if not api_key:
-        return []
+        # 没有配置 LLM 账户 → 属于失败，交给 session_end 的兜底印象，
+        # 不能静默返回 [] 让这段对话凭空消失。
+        return None
 
     recent = messages[-60:]
     conv_lines = []
@@ -1125,19 +1134,19 @@ def summarize_dialogue(messages):
     except Exception:
         _ok, _why = True, ""
     if not _ok:
-        print(f"[memory] 总结跳过（{_why}），本轮不记（退出时会再试）", flush=True)
-        return []
+        print(f"[memory] 总结跳过（{_why}），本轮改用兜底印象", flush=True)
+        return None
 
     _slot_taken = True
     try:
         data = _summary_call_with_deadline(body, api_url, api_key)
         if data is None:
-            return []
+            return None
         text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
         s = text.find("[")
         e = text.rfind("]")
         if s < 0 or e < 0:
-            return []
+            return None
         arr = json.loads(text[s:e + 1])
         out = []
         for it in arr:
@@ -1163,7 +1172,7 @@ def summarize_dialogue(messages):
         return out
     except Exception as e:
         print(f"[memory] 总结失败: {e}")
-        return []
+        return None
     finally:
         if _slot_taken:
             try:
@@ -1171,6 +1180,43 @@ def summarize_dialogue(messages):
                 ns._release_slot()
             except Exception:
                 pass
+
+
+def _fallback_impression(messages):
+    """【2026-12-19 新增】总结 LLM 不可用时的确定性兜底印象。
+
+    旧版遇到超时/断网/上游忙时只打印"改走原文兜底"然后返回 []，实际一个
+    字都不存 —— 退出时最容易撞上（网络抖动、限流），用户看到的就是
+    "退出没有保存记忆"。这里用最近几句 cmd 的原话压成一条低重要度印象
+    （importance=5，后续照常参与时间衰减），保证这段对话至少留下痕迹。
+    """
+    try:
+        users = []
+        last_any = ""
+        for m in (messages or []):
+            if not isinstance(m, dict):
+                continue
+            role = m.get("role")
+            txt = " ".join(str(m.get("content") or "").split())
+            if not txt:
+                continue
+            if role == "user":
+                users.append(txt)
+            elif role == "assistant":
+                last_any = txt
+        users = users[-2:]
+        if users:
+            gist = "I remember chatting with cmd about: " + " / ".join(u[:60] for u in users)
+        elif last_any:
+            gist = "I remember telling cmd: " + last_any[:80]
+        else:
+            return []
+        gist = trim_fragment(gist[:MAX_FRAGMENT_CHARS])
+        if not gist:
+            return []
+        return [{"text": gist, "tags": ["theme:日常"], "importance": 5, "mood": "neutral"}]
+    except Exception:
+        return []
 
 
 # 【2026-11-08 删除 recent_chat_context()】
@@ -1194,7 +1240,14 @@ def session_end(messages, closing=False):
     只有重要级（连贯工程/里程碑）不带此标签、自然留存。
     """
     n_visual_removed = drop_vision_ephemeral()
-    extracted = summarize_dialogue(messages)[:MAX_PER_SESSION]
+    _raw = summarize_dialogue(messages)
+    if _raw is None:
+        # 总结服务不可用（超时/断网/限流/无 key）：用确定性兜底印象保底，
+        # 不能让这段对话因为上游失败而完全没被保存。
+        _raw = _fallback_impression(messages)
+        if _raw:
+            print(f"[memory] 总结不可用，改存兜底印象 {len(_raw)} 条", flush=True)
+    extracted = (_raw or [])[:MAX_PER_SESSION]
     n = 0
     added_texts = []
     for it in extracted:
